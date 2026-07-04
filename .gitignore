@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments (recreate per-machine; never commit or copy between OSes)
+.venv/
+venv/
+env/
+ENV/
+
+# macOS / Windows filesystem cruft
+.DS_Store
+._*
+__MACOSX/
+Thumbs.db
+desktop.ini
+
+# Editor / tooling
+.idea/
+.vscode/
+.claude/
+
+# Local credentials & data must never be committed.
+# (By default these live OUTSIDE the repo — ~/.bbdash and ~/BB Offline Dashboard — but guard anyway.)
+config.json
+*.token
+token_cache.json
+state.json
+/reports/
+/dashboard/
+/BB Offline Dashboard/
+icon.ico

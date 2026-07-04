@@ -1,0 +1,26 @@
+{
+  "domain": "blackboard.fmarion.edu",
+  "application_key": "PASTE-YOUR-APPLICATION-KEY-HERE",
+  "application_secret": "PASTE-YOUR-APPLICATION-SECRET-HERE",
+  "instructor_username": "your-blackboard-username",
+  "output_dir": "~/BB Offline Dashboard",
+  "data_dir": "~/.bbdash",
+  "term_filter": ["Fall 2026"],
+  "course_filter": [],
+  "dashboard_browser": "Safari",
+  "weekly_roundup_weekday": "Monday",
+  "student_email_domain": "g.fmarion.edu",
+  "missing_email_new": "Hi {first_name},\n\nI see that you didn't get {assignment} turned in last night for {course_number}. Be sure to get that turned in. If you have questions, please come see me.\n\nBest wishes,",
+  "missing_email_old": "Hi {first_name},\n\n{assignment} is still missing for {course_number}. Be sure to get that turned in. If you have questions, please come see me.\n\nBest wishes,",
+  "code_editor_app": "Visual Studio Code",
+  "code_extensions": [".py", ".pyw", ".ipynb"],
+  "strip_docstrings": true,
+  "launch_prompt": true,
+  "gradebook_url_template": "{base}/ultra/courses/{course_id}/grades?gradebookView=list",
+  "content_url_template": "{base}/ultra/courses/{course_id}/outline",
+  "dialog_icon": "",
+  "student_photos": true,
+  // Local port for the "open file" companion that opens dashboard file links in their native
+  // app (VS Code, Preview, ...). Set to 0 to disable and fall back to plain file:// links.
+  "opener_port": 8765
+}

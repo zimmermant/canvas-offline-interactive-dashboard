@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  launchd agent: runs the morning dashboard automatically.
+
+  It runs in TWO situations (you only need one of them to fire on a given day):
+    * RunAtLoad           -> when you actually log in / restart.
+    * StartCalendarInterval -> every day at 6:00 AM. If the Mac is ASLEEP at 6:00,
+      launchd runs it as soon as the Mac next WAKES — which is what makes it work
+      for a machine that sleeps overnight and is only unlocked in the morning.
+
+  To change the time, edit the Hour/Minute values in StartCalendarInterval below.
+
+  SETUP (modern macOS):
+    1. Replace the placeholders below: __PROJECT_DIR__ = the absolute path to this project
+       folder, and __HOME__ = your home directory (e.g. /Users/yourname). launchd needs
+       absolute paths — it does NOT expand "~".
+    2. mkdir -p ~/.bbdash   (so launchd can write its logs)
+    3. cp install/launchagents/com.fmu.bbdash.plist ~/Library/LaunchAgents/
+    4. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.bbdash.plist
+       (older macOS: launchctl load -w ~/Library/LaunchAgents/com.fmu.bbdash.plist)
+    To stop it:
+       launchctl bootout gui/$(id -u)/com.fmu.bbdash
+       (older macOS: launchctl unload ~/Library/LaunchAgents/com.fmu.bbdash.plist)
+
+  Logs are written to ~/.bbdash/launchd.out / launchd.err for troubleshooting.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.fmu.bbdash</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PROJECT_DIR__/install/run.sh</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>6</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/.bbdash/launchd.out</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.bbdash/launchd.err</string>
+</dict>
+</plist>

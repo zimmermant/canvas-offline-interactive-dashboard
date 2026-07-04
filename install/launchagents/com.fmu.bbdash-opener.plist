@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  launchd agent: the "open file" companion.
+
+  Runs a tiny local server (127.0.0.1 only) that lets the filename links in your morning
+  dashboard open files in their native app. KeepAlive keeps it running (and restarts it if it
+  ever exits); RunAtLoad starts it at login.
+
+  SETUP:
+    1. Replace the placeholders below: __PROJECT_DIR__ = the absolute path to this project
+       folder, and __HOME__ = your home directory (e.g. /Users/yourname). launchd needs
+       absolute paths — it does NOT expand "~".
+    2. chmod +x install/run_opener.sh
+    3. cp install/launchagents/com.fmu.bbdash-opener.plist ~/Library/LaunchAgents/
+    4. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.bbdash-opener.plist
+       (older macOS: launchctl load -w ~/Library/LaunchAgents/com.fmu.bbdash-opener.plist)
+    To stop it:
+       launchctl bootout gui/$(id -u)/com.fmu.bbdash-opener
+
+  To disable the companion entirely, set "opener_port": 0 in ~/.bbdash/config.json
+  (the dashboard then falls back to plain file:// links) and don't install this agent.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.fmu.bbdash-opener</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PROJECT_DIR__/install/run_opener.sh</string>
+    </array>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/.bbdash/opener.out</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.bbdash/opener.err</string>
+</dict>
+</plist>
