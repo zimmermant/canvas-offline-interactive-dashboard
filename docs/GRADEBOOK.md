@@ -1,6 +1,7 @@
 # GRADEBOOK — design brief for the in-dashboard scoring feature
 
 **Status:** design brief / not yet implemented. Written as the starting spec for a fresh session.
+The four product decisions in §5 are now **settled** (see each ✅ below); build to them.
 **Goal:** let the instructor record a score for each student *while reviewing their submissions in
 the dashboard*, save those scores locally, and export them for entry/import into Blackboard.
 
@@ -58,11 +59,11 @@ separate store, keyed by **identity, not by run**, so every snapshot sees the sa
 - **Key:** `(course_id, column_id, user_id)` — all stable Blackboard ids the tool already has
   (`bbdash/discover.py`: courses, gradebook columns, roster/`NameInfo`).
 - **Value:** `{ score, comment?, updated_at }`.
-- **Format & location — DECISION (see §5):** recommend a single JSON file the companion
-  read-modify-writes atomically (write temp + `os.replace`, like `state.py`/`opener.py` already do
-  for `0600` files), e.g. `~/.bbdash/grades.json` **or** a visible `~/BB Offline Dashboard/Gradebook/`
-  location. JSON is robust for incremental single-cell writes; **CSV is the export**, generated on
-  demand (grouped per course, Blackboard-import-shaped).
+- **Format & location (settled, §5):** a single JSON file the companion read-modify-writes
+  atomically (write temp + `os.replace`, like `state.py`/`opener.py` already do for `0600` files) at
+  **`~/.bbdash/grades.json`**. JSON is robust for incremental single-cell writes; **CSV is the
+  export** only, generated on demand into `~/BB Offline Dashboard/Gradebook/` (grouped per course,
+  Blackboard-import-shaped).
 
 **Concurrency:** two processes touch the store — the **companion** writes on each `POST /grade`,
 and the **morning run** reads it at dashboard-generation time to pre-fill inputs. Overlap is rare
@@ -77,17 +78,16 @@ in every future dashboard. This is what makes it feel like a persistent gradeboo
 
 ## 3. Where the grading UI goes
 
-The per-assignment **roster page** (`bbdash/dashboard.py` `_render_assignment_page`, one row per
-student, already shows each student's status + file links) is the natural home: you're already
-looking at each student's files there, so add a **Score** input (and optionally a comment field)
-per row, plus a **"Download CSV"** button for that assignment. This directly matches "record scores
-while looking at the submissions."
+**Settled (§5): the per-assignment roster page is the primary home**, with the same input mirrored
+on the detail page. The roster page (`bbdash/dashboard.py` `_render_assignment_page`, one row per
+student, already shows each student's status + file links) is where you're already looking at each
+student's files, so add a **Score** input and an optional **comment** field per row, plus a
+**"Download CSV"** button for that assignment. The per-student **detail page** gets the same input
+(same store) for when a submission is opened up close. A dedicated course **gradebook grid**
+(students × assignments) is a possible later phase, not phase 1.
 
-Alternatives to weigh (see §5): a per-student **detail page** input, or a dedicated **course
-gradebook grid** page (students × assignments, editable cells) reachable from a top-level button.
-
-Whatever the placement, the flow is: type a score → JS `POST /grade` to the companion → companion
-writes the store → a small "saved ✓" affordance. Debounce/save-on-blur so it isn't chatty.
+The flow is: type a score → JS `POST /grade` to the companion → companion writes the store → a
+small "saved ✓" affordance. Debounce/save-on-blur so it isn't chatty.
 
 ---
 
@@ -107,15 +107,26 @@ otherwise a clear `Last, First, Username, Score` CSV the instructor pastes/enter
 
 ---
 
-## 5. Open product decisions (settle before/early in implementation)
+## 5. Product decisions — SETTLED
 
-1. **UI placement** — per-assignment roster page (recommended) vs. detail page vs. a dedicated
-   course gradebook grid. (Could do roster-page first, grid later.)
-2. **Store format/location** — JSON store in `~/.bbdash/` vs. a visible `~/BB Offline Dashboard/
-   Gradebook/`; CSV as export vs. CSV as the store of record.
-3. **Scope** — one assignment at a time vs. a whole-course grid; points only vs. points + comment.
-4. **Export shape** — Blackboard-import-compatible CSV vs. a simple readable CSV; auto-written vs.
-   browser-download.
+1. **UI placement ✅ — per-assignment roster page (primary).** Add a **Score** input (plus an
+   optional **comment** field) per student row on `_render_assignment_page`, where the files +
+   status already are — grading happens while reviewing. **Also mirror the same input on the
+   per-student detail page**, writing to the same store, for when a submission is opened up close.
+   A whole-course editable grid is a possible *later* phase, not phase 1.
+2. **Store ✅ — JSON is the source of truth; CSV is an export.** Live store = a JSON file the
+   companion read-modify-writes atomically at **`~/.bbdash/grades.json`** (`0600`, follow the
+   `state.py` pattern) — JSON handles single-cell updates cleanly, which CSV does not. CSV is
+   **generated on demand** (never the store of record) into the visible
+   **`~/BB Offline Dashboard/Gradebook/`** so it's easy to find and use.
+3. **Scope ✅ — points + optional comment, one assignment at a time.** Per student per assignment:
+   a numeric score and an optional short comment (comments are ~free on the same `POST /grade`).
+   No whole-course grid in phase 1.
+4. **Export ✅ — Blackboard-import-shaped CSV, with a browser-download fallback.** Target the
+   Gradebook **Work-Offline upload** column format — **verify the exact columns against a real
+   export early** (before building the writer); fall back to a clean `Last, First, Username, Score`
+   CSV if matching is impractical. The companion writes the CSV to the `Gradebook/` folder **and**
+   the page offers a client-side "Download CSV" so export still works when `opener_port: 0`.
 
 ---
 
