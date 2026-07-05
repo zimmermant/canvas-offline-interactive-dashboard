@@ -12,6 +12,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -617,6 +618,10 @@ _STYLE = """<style>
   .ffok { color: #2e7d32; font-weight: 800; }   /* per-file "on time" flag (green ✓) */
   .ffl  { color: #b8860b; font-weight: 800; }   /* per-file "late" flag (orange L) */
   .latewhen { color: #b8860b; font-size: .85em; }  /* a late file's submission time, inline */
+  .dashnav { display: flex; justify-content: space-between; align-items: center; margin-bottom: .5rem; }
+  .dnav-left { text-align: left; } .dnav-right { text-align: right; }
+  .dnav-link { color: #0a58ca; text-decoration: none; font-weight: 600; }
+  .dnav-link:hover { text-decoration: underline; }
   #filterbar { position: sticky; top: 0; background: #fffae6; border: 1px solid #e6d98a;
                padding: .5rem .75rem; margin-bottom: 1rem; border-radius: 4px; font-size: .95rem; }
   #filterbar a { color: #0a58ca; }
@@ -737,7 +742,53 @@ def dashboard_stamp(dt) -> str:
     return dt.strftime("%Y-%m-%d__%H-%M")
 
 
-def render(data: DashboardData, dashboard_dir: Path) -> Path:
+_NEXT_MARKER = "<!--NEXTLINK-->"  # placeholder a later run patches with the "Next Dashboard" link
+
+
+def _dashboard_nav(prev_name: str) -> str:
+    """Top nav bar: 'Previous Dashboard' (left) links to the prior snapshot; 'Next Dashboard'
+    (right) is a placeholder — a static page can't know its successor at write time, so the run
+    that creates the *next* dashboard patches this marker (see ``_patch_next_link``)."""
+    prev = (f"<a href=\"{quote(prev_name)}\" class='dnav-link'>&larr; Previous Dashboard</a>"
+            if prev_name else "")
+    return (f"<div class='dashnav'><div class='dnav-left'>{prev}</div>"
+            f"<div class='dnav-right'>{_NEXT_MARKER}</div></div>")
+
+
+def _patch_next_link(prev_path: Path, new_name: str) -> None:
+    """Point the prior dashboard's 'Next Dashboard' placeholder at the newly-written one."""
+    try:
+        text = prev_path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    if _NEXT_MARKER not in text:
+        return  # a pre-feature dashboard (no placeholder) — leave it as-is
+    link = f"<a href=\"{quote(new_name)}\" class='dnav-link'>Next Dashboard &rarr;</a>"
+    try:
+        prev_path.write_text(text.replace(_NEXT_MARKER, link), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def prune_old_dashboards(dashboard_dir: Path, keep_stamp: str) -> None:
+    """Delete every snapshot except ``keep_stamp`` (used when keep_previous_dashboards=false)."""
+    keep_html = f"{keep_stamp}.html"
+    for p in dashboard_dir.glob("*.html"):
+        if p.name in (keep_html, "course_shortcuts.html"):
+            continue
+        try:
+            p.unlink()
+        except OSError:
+            pass
+    for sub in ("details", "assignments"):
+        d = dashboard_dir / sub
+        if d.is_dir():
+            for child in d.iterdir():
+                if child.name != keep_stamp:
+                    shutil.rmtree(child, ignore_errors=True)
+
+
+def render(data: DashboardData, dashboard_dir: Path, keep_previous: bool = True) -> Path:
     stamp = dashboard_stamp(data.generated_at)
     title = f"Blackboard Offline Interactive Dashboard — {data.generated_at.strftime('%Y-%m-%d %H:%M')}"
     dashboard_dir.mkdir(parents=True, exist_ok=True)
@@ -804,6 +855,16 @@ def render(data: DashboardData, dashboard_dir: Path) -> Path:
         items = "".join(f"<li>{_e(err)}</li>" for err in data.errors)
         errors_section = f"<h2 class='err'>Warnings</h2><ul class='err'>{items}</ul>"
 
+    # Previous/Next navigation. "Previous" = the newest snapshot that already exists (computed
+    # before this run's file is written). "Next" is a placeholder patched into the prior file
+    # below. Both are only meaningful when previous dashboards are kept.
+    prev_path = None
+    if keep_previous:
+        existing = sorted(p for p in dashboard_dir.glob("*.html")
+                          if p.name != "course_shortcuts.html")
+        prev_path = existing[-1] if existing else None
+    nav_html = _dashboard_nav(prev_path.name if prev_path else "") if keep_previous else ""
+
     op, ot = data.opener_prefix, data.opener_token
     parts = [
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
@@ -811,6 +872,7 @@ def render(data: DashboardData, dashboard_dir: Path) -> Path:
         f"<title>{_e(title)}</title>", _STYLE, _BBOPEN_SCRIPT, _FILTER_SCRIPT,
         _avatar_script(data.opener_prefix, data.opener_token, data.avatars_dir),
         _group_mail_script(data.opener_prefix, data.opener_token), "</head><body>",
+        nav_html,
         "<div id='filterbar' style='display:none'>Showing only <b><span id='filtername'></span></b>"
         " — <a href='#' onclick='bbShowAll();return false;'>Show all students</a></div>",
         "<h1>Blackboard Offline Interactive Dashboard</h1>",
@@ -819,16 +881,22 @@ def render(data: DashboardData, dashboard_dir: Path) -> Path:
         gb_bar,
         (f"<p class='topnav'><a class='gbbtn' href='{_e(data.shortcuts_href)}'>Course Shortcuts &rarr;</a></p>"
          if data.shortcuts_href else ""),
+        # Missing first, then the submitted tables.
         "<section class='rsec'>",
+        f"<h2 id='sec-missing'>Missing — assignments that just came due</h2>", newly_due_html,
+        "</section><section class='rsec'>",
         f"<h2 id='sec-new'>New on time submissions</h2>", _submission_table(data.new_submissions, op, ot, data.avatars, apage_href_map),
         "</section><section class='rsec'>",
         f"<h2 id='sec-late'>New late submissions</h2>", _submission_table(data.new_late, op, ot, data.avatars, apage_href_map),
-        "</section><section class='rsec'>",
-        f"<h2 id='sec-missing'>Missing — assignments that just came due</h2>", newly_due_html,
         "</section>",
         weekly_section, status_section, errors_section,
         "</body></html>",
     ]
     out = dashboard_dir / f"{stamp}.html"
     out.write_text("".join(parts), encoding="utf-8")
+    if keep_previous:
+        if prev_path is not None:
+            _patch_next_link(prev_path, out.name)
+    else:
+        prune_old_dashboards(dashboard_dir, stamp)
     return out

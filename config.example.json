@@ -8,6 +8,7 @@
   "term_filter": ["Fall 2026"],
   "course_filter": [],
   "dashboard_browser": "Safari",
+  "keep_previous_dashboards": true,
   "weekly_roundup_weekday": "Monday",
   "student_email_domain": "g.fmarion.edu",
   "missing_email_new": "Hi {first_name},\n\nI see that you didn't get {assignment} turned in last night for {course_number}. Be sure to get that turned in. If you have questions, please come see me.\n\nBest wishes,",

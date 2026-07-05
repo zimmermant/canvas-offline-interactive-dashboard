@@ -28,6 +28,8 @@ API details.
 6. Writes an interactive HTML dashboard to
    `~/BB Offline Dashboard/Dashboard/YYYY-MM-DD__HH-MM.html` — one timestamped snapshot per run, so
    re-running the same day doesn't overwrite an earlier dashboard — and opens it automatically.
+   Each snapshot carries **Previous** / **Next** links (top corners) to step through the history;
+   set `keep_previous_dashboards: false` to keep only the latest instead.
 
 Before it runs, a 2-button dialog (with your icon) asks **Run Now** or **Not Now**. "Not Now"
 skips today — you can run it later with `python3 -m bbdash --no-prompt` (or a Dock app that
@@ -282,6 +284,7 @@ your settings; comment markers inside string values (e.g. a `https://` URL) are 
 | `opener_port` | Localhost port for the "open file" companion (default 8765); `0` disables it |
 | `student_email_domain` | Used to show a student's email after their name when the API doesn't return one (default `g.fmarion.edu`) |
 | `dashboard_browser` | macOS app to open the dashboard in (default `Safari` — handles the companion links most reliably); `""` uses your default browser |
+| `keep_previous_dashboards` | Keep each run's timestamped snapshot (default `true`), enabling the Previous/Next links between them. `false` keeps only the latest — each run deletes the earlier dashboards and their detail/assignment pages |
 | `code_editor_app` | macOS app that code files open in via the companion (default `Visual Studio Code`); `""` disables routing |
 | `code_extensions` | Extensions routed to `code_editor_app` (default `.py`, `.pyw`, `.ipynb`); all other files open in their normal default app |
 | `strip_docstrings` | In the `_nocomments` copy, also remove docstrings (module/class/function `"""documentation"""`). Default `true`; set `false` to keep them |

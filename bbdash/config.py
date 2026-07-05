@@ -72,6 +72,10 @@ class Config:
     # macOS app to open the finished dashboard in (Safari handles the companion links most
     # reliably). Set to "" to use your system default browser instead.
     dashboard_browser: str = "Safari"
+    # Keep every run's dashboard as its own timestamped snapshot (enabling the Previous/Next
+    # links between them). Set false to keep only the latest — each run then deletes the earlier
+    # dashboards (and their detail/assignment pages).
+    keep_previous_dashboards: bool = True
     # Files with these extensions open in `code_editor_app` (via the companion); everything
     # else opens in its normal default app. Set code_editor_app to "" to disable routing.
     code_editor_app: str = "Visual Studio Code"
@@ -252,6 +256,7 @@ def load_config(path: str | os.PathLike | None = None, require_credentials: bool
         opener_port=int(data.get("opener_port", 8765)),
         student_email_domain=data.get("student_email_domain", "g.fmarion.edu"),
         dashboard_browser=data.get("dashboard_browser", "Safari"),
+        keep_previous_dashboards=bool(data.get("keep_previous_dashboards", True)),
         code_editor_app=data.get("code_editor_app", "Visual Studio Code"),
         code_extensions=list(data.get("code_extensions", [".py", ".pyw", ".ipynb"])),
         strip_docstrings=bool(data.get("strip_docstrings", True)),

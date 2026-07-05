@@ -350,7 +350,8 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
         except Exception:  # noqa: BLE001 - a shortcuts failure must not break the dashboard
             pass
 
-    dashboard_path = render(data, config.dashboard_dir)
+    dashboard_path = render(data, config.dashboard_dir,
+                            keep_previous=config.keep_previous_dashboards)
     state.data["last_run"] = today.isoformat()
     if not dry_run:
         state.save()
