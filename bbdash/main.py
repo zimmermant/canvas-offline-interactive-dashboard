@@ -27,8 +27,8 @@ from .config import ConfigError, load_config
 from .gradebook import gradebook_url
 from .gradesheet import write_status_csv
 from .dashboard import (
-    AssignmentPage, AssignmentRow, Avatar, GridCell, MissingRow, DashboardData, StatusGrid,
-    SubmissionDetail, SubmissionRow, render,
+    AssignmentPage, AssignmentRow, Avatar, GridCell, MissingRow, DashboardData, RosterTable,
+    StatusGrid, SubmissionDetail, SubmissionRow, render,
 )
 from .state import State
 from .util import now_utc, parse_dt, sanitize
@@ -291,6 +291,20 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
                             info.email, info.given or info.display, cname, course_num, _tmpl)
                     cells.append(gc)
                 grid_rows.append((info.display, uid, cells))
+
+            # All-students overview: every enrolled student, colored by their status on this
+            # course's most-recently-due assignment (red = not submitted, orange = late).
+            past_due = [(cid, cname, ddt) for cid, cname, ddt in cols_sorted if ddt and ddt <= today]
+            if past_due:
+                r_cid, r_cname, r_ddt = max(past_due, key=lambda c: c[2])
+                r_rows = []
+                for uid, info in students_sorted:
+                    st = course_statuses.get((uid, r_cid), "")
+                    css = {"X": "rowmiss", "L": "rowlate"}.get(st, "")
+                    label = {"X": "Not submitted", "L": "Late", "OK": "On time"}.get(st, "—")
+                    r_rows.append((info.display, uid, css, label))
+                data.roster_tables.append(RosterTable(
+                    course=course.label, assignment=r_cname, due=when_str(r_ddt), rows=r_rows))
 
             # Per-assignment roster pages (one per column): a row per student with files, status,
             # and — for a non-submitter past due — the same red ✕ + nudge email as the grid.

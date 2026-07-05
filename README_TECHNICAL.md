@@ -58,6 +58,10 @@ stays in the on-time table with just that file flagged. Filenames are shown with
 `Last_First_username_` prefix that they carry on disk. Files a student attached *inline* in the
 submission body (e.g. a ZIP) are downloaded and listed alongside regular attempt files.
 
+After Missing, an **All students** overview lists every enrolled student per course, with the row
+tinted by their status on that course's **most-recently-due** assignment: **red** = not submitted,
+**orange** = late, plain = on time. It complements the detailed status grid further down.
+
 In **Missing — assignments that just came due**, the red **✕** appears twice: after each
 student's name (drafts that student's personalized nudge), and after the count in the
 **# Missing** column (opens a *separate*, personalized draft for **each** missing student —

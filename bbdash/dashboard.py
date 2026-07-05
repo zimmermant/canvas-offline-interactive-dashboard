@@ -105,11 +105,22 @@ class AssignmentPage:
 
 
 @dataclass
+class RosterTable:
+    """All enrolled students for one course, colored by their status on that course's
+    most-recently-due assignment: red row = not submitted, orange = late, plain = on time."""
+    course: str
+    assignment: str            # the anchor (most-recently-due) assignment name
+    due: str                   # its due date (display)
+    rows: list = field(default_factory=list)  # [(student_display, student_key, css, label), ...]
+
+
+@dataclass
 class DashboardData:
     generated_at: datetime
     new_submissions: list[SubmissionRow] = field(default_factory=list)
     new_late: list[SubmissionRow] = field(default_factory=list)
     newly_due_missing: list[MissingRow] = field(default_factory=list)
+    roster_tables: list = field(default_factory=list)   # per-course all-students status tables
     weekly_outstanding: list[MissingRow] = field(default_factory=list)
     include_weekly: bool = False
     status_grids: list[StatusGrid] = field(default_factory=list)
@@ -254,6 +265,35 @@ def _submission_table(rows, opener_prefix: str = "", opener_token: str = "", ava
         + "".join(body)
         + "</tbody></table>"
     )
+
+
+def _roster_section(tables, avatars: dict = None) -> str:
+    """The 'All students' overview: one table per course, each row tinted by that student's
+    status on the course's most-recently-due assignment (red = not submitted, orange = late)."""
+    if not tables:
+        return ""
+    legend = ("<p class='rosterlegend'>"
+              "<span class='swatch s-miss'></span> not submitted &nbsp;&nbsp;"
+              "<span class='swatch s-late'></span> late &nbsp;&nbsp;"
+              "<span class='swatch'></span> on time</p>")
+    blocks = []
+    for t in tables:
+        body = []
+        for display, key, css, label in t.rows:
+            cls = ("srow " + css).strip()
+            body.append(
+                f"<tr class='{cls}' data-student='{_e(key)}'>"
+                f"<td>{_student_cell(display, key, t.course, avatars)}</td>"
+                f"<td>{_e(label)}</td></tr>"
+            )
+        blocks.append(
+            f"<h3 class='rostercourse'>{_course_link(t.course)} &nbsp;·&nbsp; {_e(t.assignment)} "
+            f"<span class='rosterdue'>(due {_e(t.due)})</span></h3>"
+            "<table class='rostertbl'><thead><tr><th>Student</th><th>Status</th></tr></thead>"
+            f"<tbody>{''.join(body)}</tbody></table>"
+        )
+    return ("<h2 id='sec-roster'>All students — status on the most recent assignment</h2>"
+            + legend + "".join(blocks))
 
 
 def _xmail_link(mailto: str, title: str) -> str:
@@ -622,6 +662,16 @@ _STYLE = """<style>
   .dnav-left { text-align: left; } .dnav-right { text-align: right; }
   .dnav-link { color: #0a58ca; text-decoration: none; font-weight: 600; }
   .dnav-link:hover { text-decoration: underline; }
+  .rostercourse { font-size: 1.05rem; margin: 1rem 0 .35rem; }
+  .rosterdue { color: #666; font-weight: 400; font-size: .9rem; }
+  table.rostertbl { border-collapse: collapse; margin-bottom: .5rem; }
+  table.rostertbl td, table.rostertbl th { padding: .3rem .7rem; border-bottom: 1px solid #eee; text-align: left; }
+  tr.rowmiss td { background: #fdeaea; }   /* not submitted (red) */
+  tr.rowlate td { background: #fff4e0; }   /* late (orange) */
+  .rosterlegend { color: #444; font-size: .9rem; margin: .25rem 0 .5rem; }
+  .swatch { display: inline-block; width: .9rem; height: .9rem; vertical-align: middle;
+            border: 1px solid #ccc; margin-right: .2rem; }
+  .swatch.s-miss { background: #fdeaea; } .swatch.s-late { background: #fff4e0; }
   #filterbar { position: sticky; top: 0; background: #fffae6; border: 1px solid #e6d98a;
                padding: .5rem .75rem; margin-bottom: 1rem; border-radius: 4px; font-size: .95rem; }
   #filterbar a { color: #0a58ca; }
@@ -881,10 +931,13 @@ def render(data: DashboardData, dashboard_dir: Path, keep_previous: bool = True)
         gb_bar,
         (f"<p class='topnav'><a class='gbbtn' href='{_e(data.shortcuts_href)}'>Course Shortcuts &rarr;</a></p>"
          if data.shortcuts_href else ""),
-        # Missing first, then the submitted tables.
+        # Missing first, then the all-students roster overview, then the submitted tables.
         "<section class='rsec'>",
         f"<h2 id='sec-missing'>Missing — assignments that just came due</h2>", newly_due_html,
-        "</section><section class='rsec'>",
+        "</section>",
+        (f"<section class='rsec'>{_roster_section(data.roster_tables, data.avatars)}</section>"
+         if data.roster_tables else ""),
+        "<section class='rsec'>",
         f"<h2 id='sec-new'>New on time submissions</h2>", _submission_table(data.new_submissions, op, ot, data.avatars, apage_href_map),
         "</section><section class='rsec'>",
         f"<h2 id='sec-late'>New late submissions</h2>", _submission_table(data.new_late, op, ot, data.avatars, apage_href_map),
