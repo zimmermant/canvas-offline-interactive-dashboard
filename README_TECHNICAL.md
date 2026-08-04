@@ -1,15 +1,15 @@
-# Offline Interactive Dashboard & Downloader for Blackboard
+# Offline Interactive Dashboard & Downloader for Canvas
 
-A daily, automated tool that downloads new Blackboard assignment submissions for all
+A daily, automated tool that downloads new Canvas assignment submissions for all
 your courses and produces a morning summary dashboard — who submitted, who's missing, who was
-late. Built on the official Blackboard REST API with OAuth 2.0 (no browser automation, no
-cookie scraping).
+late. Built on the official Canvas LMS REST API with your own access token (no browser
+automation, no cookie scraping).
 
 See [docs/DESIGN_NOTES.md](docs/DESIGN_NOTES.md) for the full design and the verified
 API details.
 
-> **Status:** live and validated end‑to‑end against FMU's Blackboard (`fmarion.blackboard.com`),
-> and extended to Windows. Use `--check` to confirm config + auth + course discovery at any time.
+> **Status:** ported from the Blackboard original to the Canvas LMS API. Use `--check` to
+> confirm config + auth + course discovery at any time — it also prints *whose* token is in use.
 
 ---
 
@@ -23,16 +23,16 @@ API details.
    `tokenize`, so a `#` inside a string is never touched) and docstrings removed (via the
    AST; configurable with `strip_docstrings`). Shebang lines are kept and the original is
    always preserved verbatim.
-4. Sorts files into `~/BB Offline Dashboard/<Course>/<Assignment>/LastName_FirstName_username_<file>`.
+4. Sorts files into `~/Canvas Offline Dashboard/<Course>/<Assignment>/LastName_FirstName_username_<file>`.
 5. Updates a per-course `submission_status.csv` matrix (see below).
 6. Writes an interactive HTML dashboard to
-   `~/BB Offline Dashboard/Dashboard/YYYY-MM-DD__HH-MM.html` — one timestamped snapshot per run, so
+   `~/Canvas Offline Dashboard/Dashboard/YYYY-MM-DD__HH-MM.html` — one timestamped snapshot per run, so
    re-running the same day doesn't overwrite an earlier dashboard — and opens it automatically.
    Each snapshot carries **Previous** / **Next** links (top corners) to step through the history;
    set `keep_previous_dashboards: false` to keep only the latest instead.
 
 Before it runs, a 2-button dialog (with your icon) asks **Run Now** or **Not Now**. "Not Now"
-skips today — you can run it later with `python3 -m bbdash --no-prompt` (or a Dock app that
+skips today — you can run it later with `python3 -m canvasdash --no-prompt` (or a Dock app that
 runs the same command). Disable the dialog entirely with `launch_prompt: false`.
 
 ### The HTML dashboard (interactive)
@@ -69,8 +69,8 @@ one email per student, each greeting that student by name, not one mass email). 
 per-student column works with any mail setup; the **# Missing** ✕ needs the "open file"
 companion (below), which opens each draft for you.
 
-Each student is shown with their **photo** — the real Blackboard photo where one exists,
-otherwise a colored initials badge. Photos are cached under `~/.bbdash/avatars` and
+Each student is shown with their **photo** — their real Canvas avatar where one exists,
+otherwise a colored initials badge. Photos are cached under `~/.canvasdash/avatars` and
 embedded directly in the dashboard; nothing is uploaded anywhere. Because the dashboard then
 contains student photos (FERPA-protected), keep dashboard files to yourself. Turn photos off
 with `"student_photos": false`.
@@ -78,9 +78,9 @@ with `"student_photos": false`.
 Two things you can do with a photo (both need the "open file" companion below):
 - **Click a photo** to open it full-size in your default image viewer (Preview).
 - **Drag an image file from Finder onto a thumbnail** (a photo *or* an initials badge) to set
-  that student's photo. It appears immediately and is saved to `~/.bbdash/avatars`, so every
-  future dashboard uses it. This is the easy way to fill in students Blackboard has no photo for.
-  (A manually imported photo always wins — it's never overwritten by Blackboard's "no photo".)
+  that student's photo. It appears immediately and is saved to `~/.canvasdash/avatars`, so every
+  future dashboard uses it. This is the easy way to fill in students Canvas has no photo for.
+  (A manually imported photo always wins — it's never overwritten by Canvas's "no photo".)
 
 ### Status spreadsheet (`<Course>/submission_status.csv`)
 
@@ -116,17 +116,15 @@ cd /Users/larryengelhardt/.gemini/antigravity/scratch/bb-offline-interactive-das
 .venv/bin/pip install -r requirements.txt
 
 # 2. Create your private config from the template
-mkdir -p ~/.bbdash
-cp config.example.json ~/.bbdash/config.json
-chmod 600 ~/.bbdash/config.json
-#    ...then edit ~/.bbdash/config.json and fill in:
-#      - domain               (FMU's Blackboard hostname)
-#      - application_key       (from developer.blackboard.com)
-#      - application_secret    (keep private!)
-#      - instructor_username   (your Blackboard username)
+mkdir -p ~/.canvasdash
+cp config.example.json ~/.canvasdash/config.json
+chmod 600 ~/.canvasdash/config.json
+#    ...then edit ~/.canvasdash/config.json and fill in:
+#      - domain         (your Canvas hostname, e.g. canvas.fmarion.edu)
+#      - access_token   (Canvas > Account > Settings > "+ New Access Token" — keep private!)
 
 # 3. Verify everything once credentials are live
-.venv/bin/python -m bbdash --check
+.venv/bin/python -m canvasdash --check
 ```
 
 `--check` confirms the config loads, authenticates (gets a token), and lists the courses
@@ -149,27 +147,74 @@ it found — without downloading anything.
 ## Usage
 
 ```bash
-python -m bbdash            # full run: download + dashboard + open it
-python -m bbdash --dry-run  # analyze + build dashboard, but download nothing / don't save state
-python -m bbdash --no-open  # don't auto-open the dashboard
-python -m bbdash --check    # validate config + auth + list courses, then exit
-python -m bbdash --config /path/to/other-config.json
+python -m canvasdash            # full run: download + dashboard + open it
+python -m canvasdash --dry-run  # analyze + build dashboard, but download nothing / don't save state
+python -m canvasdash --no-open  # don't auto-open the dashboard
+python -m canvasdash --check    # validate config + auth + list courses, then exit
+python -m canvasdash --config /path/to/other-config.json
 
-python -m bbdash --gradebook           # open a launcher page (buttons per course) in Safari
-python -m bbdash --gradebook PHYS-220   # jump straight to one course's gradebook
+python -m canvasdash --gradebook           # open a launcher page (buttons per course) in Safari
+python -m canvasdash --gradebook PHYS-220   # jump straight to one course's gradebook
 ```
 
-The `--gradebook` shortcut just navigates you around Blackboard; it does not download
-anything. The launcher page (`~/BB Offline Dashboard/Dashboard/course_shortcuts.html`) gives each course two
-buttons: **Gradebook** (one click from **Download → Work Offline with Grade Data**) and
-**Course Content** (jumps to the course's content outline — handy for uploading class notes).
+The `--gradebook` shortcut just navigates you around Canvas; it does not download
+anything. The launcher page (`~/Canvas Offline Dashboard/Dashboard/course_shortcuts.html`) gives each course two
+buttons: **Gradebook** (the course's Grades page, where **Export**/**Import** do offline grade
+work) and **Course Content** (the course's Modules page — handy for uploading class notes).
+Each per-assignment page additionally carries a **SpeedGrader** button that opens Canvas's
+grading view for *that* assignment.
 Bookmark the page, or drag a button to your Bookmarks Bar. If a link doesn't land in the right
-place for your Ultra version, edit `gradebook_url_template` / `content_url_template` in your
+place for your institution's Canvas theme, edit `gradebook_url_template` /
+`content_url_template` / `speedgrader_url_template` in your
 config. The morning dashboard and this page **cross-link** each other (a "Course Shortcuts →" link
 atop the dashboard, a "← Dashboard" link atop this page); each morning run refreshes this
 page so both stay current.
 
 Or via the wrapper: `./install/run.sh --dry-run`
+
+---
+
+## Grading in the dashboard
+
+Every per‑assignment page has a **Score** box (and an optional comment) per student, right
+beside that student's files. Type a score and tab away: it saves instantly to
+`~/.canvasdash/grades.json` via the local companion, and reappears pre‑filled in every future
+dashboard snapshot. **Enter** jumps to the next student, so a whole roster types straight down.
+
+Scores are **local**. Getting them into Canvas is a separate, deliberate step, and you have two
+options:
+
+**1. CSV import (no configuration needed).** The **Download CSV** button on any assignment page
+writes a file in Canvas's import format — the assignment column is headed
+`<Name> (<assignment_id>)`, which is what makes Canvas match the existing assignment instead of
+creating a duplicate. Upload it at **Canvas → Grades → Import**. This works even with the
+companion disabled (`opener_port: 0`), because the page builds the CSV itself.
+
+**2. Push directly (opt‑in).** Set `"allow_grade_posting": true` in your config, then:
+
+```bash
+python -m canvasdash --post-grades --dry-run   # print exactly what would change, write nothing
+python -m canvasdash --post-grades             # ...then do it, after a typed confirmation
+python -m canvasdash --post-grades PHYS-220    # one course only
+```
+
+The safeguards, in order:
+
+- Without `allow_grade_posting` the command refuses and the tool issues **only read‑only GETs**.
+- The dashboard itself never posts to Canvas — no generated page holds a Canvas token or calls a
+  Canvas endpoint. (There's a regression test for this.)
+- You get a diff (`Canvas score -> local score`) and must type `post` to proceed.
+- Re‑running is a no‑op: each posted cell is remembered, so a second pass reports "nothing to
+  post" rather than rewriting.
+- **Drift guard:** if a score changed in Canvas after this tool last posted it, someone edited it
+  there; that cell is skipped and reported instead of overwritten. `--force` overrides.
+- Anonymous and moderated assignments are refused with an explanation.
+
+Grades are posted one bulk request per *assignment* (Canvas's `update_grades`, polled to
+completion via its Progress object), so a whole course is a handful of calls.
+
+> `~/.canvasdash/grades.json` is FERPA data. It's written `0600` and gitignored — treat it like
+> the downloaded submissions.
 
 ---
 
@@ -183,7 +228,7 @@ the project root:
 ```
 
 It covers the parts most likely to break silently: submission‑file **naming** (including the
-Ultra "storage key vs. real filename" case that once produced extension‑less files),
+attachment `display_name` handling and the Content‑Disposition fallback),
 `Content-Disposition` parsing, comment/docstring stripping for `.py` and `.ipynb`, the
 missing‑work email wording, and that `config.example.json` stays in sync with the `Config`
 dataclass. Add a test here whenever you touch downloading, naming, or code‑processing.
@@ -193,13 +238,13 @@ dataclass. Add a test here whenever you touch downloading, naming, or code‑pro
 ## Run automatically every morning (macOS launchd)
 
 ```bash
-mkdir -p ~/.bbdash     # so launchd can write its logs
+mkdir -p ~/.canvasdash     # so launchd can write its logs
 chmod +x install/run.sh
 # In the plist, replace __PROJECT_DIR__ (this folder's absolute path) and __HOME__ (your
 # home dir, e.g. /Users/yourname) — launchd needs absolute paths, it doesn't expand "~". Then:
-cp install/launchagents/com.fmu.bbdash.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.bbdash.plist
-# (older macOS: launchctl load -w ~/Library/LaunchAgents/com.fmu.bbdash.plist)
+cp install/launchagents/com.fmu.canvasdash.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.canvasdash.plist
+# (older macOS: launchctl load -w ~/Library/LaunchAgents/com.fmu.canvasdash.plist)
 ```
 
 The agent fires in **two** situations (either one covers a given day):
@@ -213,24 +258,24 @@ The agent fires in **two** situations (either one covers a given day):
 
 When it finishes, the HTML dashboard opens automatically in Safari (configurable via
 `dashboard_browser`). Logs go to
-`~/.bbdash/launchd.out` / `launchd.err`.
+`~/.canvasdash/launchd.out` / `launchd.err`.
 
 To stop it:
 
 ```bash
-launchctl bootout gui/$(id -u)/com.fmu.bbdash
-# (older macOS: launchctl unload ~/Library/LaunchAgents/com.fmu.bbdash.plist)
+launchctl bootout gui/$(id -u)/com.fmu.canvasdash
+# (older macOS: launchctl unload ~/Library/LaunchAgents/com.fmu.canvasdash.plist)
 ```
 
 ## Dock apps (one-click manual runs)
 
 Two small apps live in `~/Applications` (drag them to the Dock once):
 
-- **BB Offline Dashboard.app** — runs a real download + dashboard immediately (no dialog;
+- **Canvas Offline Dashboard.app** — runs a real download + dashboard immediately (no dialog;
   clicking it *is* "run now"). Use this after answering "Not Now" in the morning.
-- **BB Offline Dashboard (Demo).app** — runs `demo/demo_run.py`: an entirely fictional
+- **Canvas Offline Dashboard (Demo).app** — runs `demo/demo_run.py`: an entirely fictional
   3-course demo (fake students/assignments, real-looking dashboard) for showing colleagues.
-  Safe to run anytime; it never contacts Blackboard and rebuilds itself fresh on each run.
+  Safe to run anytime; it never contacts Canvas and rebuilds itself fresh on each run.
 
 Both were built with `osacompile` and embed the current `python3` path — if the Python
 install ever moves, rebuild them (one command; see project notes).
@@ -246,20 +291,20 @@ and `dashboard_browser`):
 
 ```bash
 chmod +x install/run_opener.sh
-cp install/launchagents/com.fmu.bbdash-opener.plist ~/Library/LaunchAgents/
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.bbdash-opener.plist
+cp install/launchagents/com.fmu.canvasdash-opener.plist ~/Library/LaunchAgents/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.canvasdash-opener.plist
 ```
 
 It stays running in the background (`KeepAlive`). To stop it:
 
 ```bash
-launchctl bootout gui/$(id -u)/com.fmu.bbdash-opener
+launchctl bootout gui/$(id -u)/com.fmu.canvasdash-opener
 ```
 
 If you update the code, restart the companion so it picks up the changes:
 
 ```bash
-launchctl kickstart -k gui/$(id -u)/com.fmu.bbdash-opener
+launchctl kickstart -k gui/$(id -u)/com.fmu.canvasdash-opener
 ```
 
 If you'd rather not run it, set `"opener_port": 0` in your config and skip this agent — the
@@ -267,19 +312,17 @@ dashboard then uses plain `file://` links (which the browser opens/downloads its
 
 ---
 
-## Configuration reference (`~/.bbdash/config.json`)
+## Configuration reference (`~/.canvasdash/config.json`)
 
 The config accepts `//` line comments and `/* */` block comments (JSONC), so you can annotate
 your settings; comment markers inside string values (e.g. a `https://` URL) are left untouched.
 
 | Key | Meaning |
 |---|---|
-| `domain` | Your Blackboard hostname, e.g. `blackboard.fmarion.edu` |
-| `application_key` | OAuth Application Key from developer.blackboard.com |
-| `application_secret` | OAuth Application Secret — keep private (file is chmod 600) |
-| `instructor_username` | Your Blackboard username; scopes discovery to courses you teach |
-| `output_dir` | Where submissions are saved (default `~/BB Offline Dashboard`) |
-| `data_dir` | Hidden folder for machine state: config, token cache, `state.json`, opener token, and the avatar cache (default `~/.bbdash`). The generated dashboard now lives under `output_dir/Dashboard/`, not here |
+| `domain` | Your Canvas hostname, e.g. `canvas.fmarion.edu` |
+| `access_token` | Your Canvas personal access token — keep private (file is chmod 600). Canvas scopes every request to the token's owner, so there is no username to configure |
+| `output_dir` | Where submissions are saved (default `~/Canvas Offline Dashboard`) |
+| `data_dir` | Hidden folder for machine state: config, `state.json`, `grades.json`, opener token, and the avatar cache (default `~/.canvasdash`). The generated dashboard lives under `output_dir/Dashboard/`, not here |
 | `term_filter` | **Recommended** way to scope courses: a list of semester names (e.g. `["Fall 2026"]`), matched case-insensitively as a substring of each course's term. Empty = no term restriction |
 | `course_filter` | Alternative scoping: a list of specific course IDs/codes. Empty = all you teach. If both filters are set, a course must satisfy both |
 | `weekly_roundup_weekday` | Day the weekly outstanding-missing roundup runs. A day name (`"Monday"`/`"Mon"`, case-insensitive) or an int `0`=Mon … `6`=Sun |
@@ -292,21 +335,26 @@ your settings; comment markers inside string values (e.g. a `https://` URL) are 
 | `code_editor_app` | macOS app that code files open in via the companion (default `Visual Studio Code`); `""` disables routing |
 | `code_extensions` | Extensions routed to `code_editor_app` (default `.py`, `.pyw`, `.ipynb`); all other files open in their normal default app |
 | `strip_docstrings` | In the `_nocomments` copy, also remove docstrings (module/class/function `"""documentation"""`). Default `true`; set `false` to keep them |
-| `launch_prompt` | Show a 2-button "Download from Blackboard? / Not Now" dialog before each run. Default `true`; set `false` for fully unattended runs |
-| `gradebook_url_template` | URL the `--gradebook`/"Gradebook" button opens. `{base}` = instance URL, `{course_id}` = pk1. Edit if your Ultra version's gradebook path differs |
+| `launch_prompt` | Show a 2-button "Download from Canvas? / Not Now" dialog before each run. Default `true`; set `false` for fully unattended runs |
+| `gradebook_url_template` | URL the `--gradebook`/"Gradebook" button opens. `{base}` = instance URL, `{course_id}` = Canvas course id |
+| `speedgrader_url_template` | URL the per-assignment "SpeedGrader" button opens. Adds `{assignment_id}` to the substitutions. Set to `""` to omit the button |
+| `allow_grade_posting` | Permit `--post-grades` to write scores from your local gradebook back into Canvas. Default `false`, in which case the tool only ever issues read-only GETs. Even when `true`, the dashboard itself never writes — posting is a separate, confirmed command |
 | `content_url_template` | URL the "Course Content" button opens (same `{base}`/`{course_id}` substitutions) |
-| `dialog_icon` | Path to a custom icon (`.png`) for the launch dialog. Empty auto-detects `~/.bbdash/dialog_icon.png` |
-| `student_photos` | Show a student photo in the dashboard — the real Blackboard photo where available, otherwise a colored initials badge. Default `true`; set `false` to show no photos. Photos are cached locally in `data_dir/avatars` and embedded in the dashboard (nothing is uploaded) |
+| `dialog_icon` | Path to a custom icon (`.png`) for the launch dialog. Empty auto-detects `~/.canvasdash/dialog_icon.png` |
+| `student_photos` | Show a student photo in the dashboard — their real Canvas avatar where available, otherwise a colored initials badge. Default `true`; set `false` to show no photos. Photos are cached locally in `data_dir/avatars` and embedded in the dashboard (nothing is uploaded) |
 
-Credentials can also be supplied via environment variables (`BB_DOMAIN`,
-`BB_APPLICATION_KEY`, `BB_APPLICATION_SECRET`, `BB_INSTRUCTOR_USERNAME`), which override the
-config file.
+Credentials can also be supplied via environment variables (`CANVAS_DOMAIN`,
+`CANVAS_ACCESS_TOKEN`), which override the config file.
 
 ---
 
-## Note on the OAuth flow
+## Note on authentication
 
-This tool uses the **Client Credentials** flow (Key + Secret → token, no browser), which is
-what allows unattended morning runs. If IT enabled only the interactive **Authorization
-Code** flow, the auth step in `bbdash/auth.py` is the single place that would need
-adapting — the rest of the code is unaffected.
+This tool uses a **personal access token** that you generate for yourself in Canvas — no
+developer key, no browser redirect, no refresh cycle, and nothing for campus IT to approve.
+That is what allows unattended morning runs, and it means the tool's reach is bounded by your
+own Canvas permissions rather than by a promise made in software.
+
+If your institution disables self-service tokens, the admin-issued **Developer Key** +
+authorization-code flow is the alternative. `canvasdash/auth.py` is the single place that would
+need adapting — everything else depends only on `TokenManager.get_token()`.

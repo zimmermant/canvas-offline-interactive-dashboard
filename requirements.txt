@@ -1,5 +1,5 @@
 requests>=2.31
 # urllib3 2.x requires OpenSSL 1.1.1+ and warns loudly on macOS's system Python (LibreSSL).
 # Pin to the 1.26 line so the tool is quiet and compatible everywhere; it's still maintained
-# and fully sufficient for our TLS 1.2 HTTPS calls to Blackboard.
+# and fully sufficient for our TLS 1.2 HTTPS calls to Canvas.
 urllib3<2

@@ -1,12 +1,14 @@
 """Orchestrates a single morning run and opens the dashboard.
 
 Usage:
-    python -m bbdash                # prompt, then download + dashboard + open
-    python -m bbdash --dry-run      # analyze + dashboard, download nothing, don't save state
-    python -m bbdash --no-open      # don't auto-open the dashboard
-    python -m bbdash --no-prompt    # skip the "run now / skip / wait" dialog
-    python -m bbdash --check        # validate config + auth + list courses, then exit
-    python -m bbdash --config PATH  # use a specific config file
+    python -m canvasdash                # prompt, then download + dashboard + open
+    python -m canvasdash --dry-run      # analyze + dashboard, download nothing, don't save state
+    python -m canvasdash --no-open      # don't auto-open the dashboard
+    python -m canvasdash --no-prompt    # skip the "run now / skip / wait" dialog
+    python -m canvasdash --check        # validate config + auth + list courses, then exit
+    python -m canvasdash --config PATH  # use a specific config file
+    python -m canvasdash --post-grades --dry-run   # preview pushing local scores to Canvas
+    python -m canvasdash --post-grades  # push them (needs allow_grade_posting + confirmation)
 """
 from __future__ import annotations
 
@@ -22,23 +24,27 @@ from urllib.parse import quote
 
 from . import discover
 from . import osutil
-from .api import APIError, BlackboardClient
+from .api import APIError, CanvasClient
 from .config import ConfigError, load_config
-from .gradebook import gradebook_url
+from .gradebook import gradebook_url, speedgrader_url
+from .grades import GradeStore, plan_changes, post_changes, unpostable_reason
 from .gradesheet import write_status_csv
 from .dashboard import (
     AssignmentPage, AssignmentRow, Avatar, GridCell, MissingRow, DashboardData, RosterTable,
     StatusGrid, SubmissionDetail, SubmissionRow, render,
 )
 from .state import State
-from .util import now_utc, parse_dt, sanitize
+from .util import html_to_text, now_utc, parse_dt, sanitize
 
 
 def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None) -> Path:
     config.ensure_dirs()
-    client = client or BlackboardClient(config)
+    client = client or CanvasClient(config)
     state = State(config.state_path)
-    names = discover.NameResolver(client, email_domain=config.student_email_domain)
+    # Scores live outside the generated HTML (every run makes a new snapshot), so they're
+    # loaded here and pre-filled into each assignment page's inputs.
+    grades = GradeStore(config.grades_path)
+    names = discover.NameResolver(email_domain=config.student_email_domain)
     today = now_utc()
 
     data = DashboardData(generated_at=datetime.now())
@@ -53,55 +59,63 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
     courses = discover.list_instructor_courses(client, config)
     if not courses:
         data.errors.append(
-            "No courses found. If your token sees all courses, set 'instructor_username' "
-            "in the config; otherwise verify IT granted course/membership read access."
+            "No courses found. Canvas returns the courses where you are an active teacher — "
+            "check that 'term_filter'/'course_filter' aren't excluding them, and that the "
+            "courses are published for the current term."
         )
 
     for course in courses:
         try:
             assignments = discover.list_assignments(client, course.id)
-            roster = discover.get_student_roster(client, course.id)
+            roster = names.add_roster(discover.get_student_roster(client, course.id))
+            submissions = discover.get_submissions(client, course.id)
         except APIError as e:
             data.errors.append(f"{course.label}: {e}")
             continue
+
+        # The bulk endpoint returns the whole course at once; bucket it per assignment.
+        subs_by_assignment: dict[str, list[tuple[str, dict]]] = {}
+        for (a_id, uid), sub in submissions.items():
+            subs_by_assignment.setdefault(a_id, []).append((uid, sub))
 
         # Accumulators for this course's status spreadsheet + grid.
         course_columns: list[tuple] = []                  # (col_id, name, due_dt)
         course_statuses: dict[tuple[str, str], str] = {}  # (uid, col_id) -> "OK"/"L"/"X"/""
         cell_detail: dict[tuple[str, str], str] = {}      # (uid, col_id) -> detail_id
+        points_by_col: dict[str, float] = {}              # col_id -> points_possible
 
         for col in assignments:
-            col_id = col["id"]
+            col_id = str(col["id"])
             asg_name = discover.column_name(col)
             due = discover.column_due(col)
             due_dt = parse_dt(due)
             page_id = sanitize(f"a_{course.id}_{col_id}")   # this assignment's per-assignment page
 
-            try:
-                attempts = discover.get_attempts(client, course.id, col_id)
-            except APIError as e:
-                data.errors.append(f"{course.label} / {asg_name}: {e}")
-                continue
+            # Canvas keeps one submission per (assignment, student) and records each
+            # resubmission as an entry in its submission_history. Flatten those to
+            # (uid, attempt) pairs so the per-attempt merge below keeps its original shape.
+            attempts: list[tuple[str, dict]] = []
+            canvas_missing: set[str] = set()   # students Canvas itself flags as missing
+            for uid, sub in subs_by_assignment.get(col_id, []):
+                if sub.get("missing"):
+                    canvas_missing.add(uid)
+                for att in discover.get_attempts(sub):
+                    attempts.append((uid, att))
 
             submitted_uids: set[str] = set()
             student_late: dict[str, bool] = {}  # uid -> late? (an on-time attempt wins)
             cell_info: dict[str, dict] = {}     # uid -> detail info (files/when/text)
             new_by_uid: dict[str, dict] = {}    # uid -> newly-downloaded files, merged per student
-            for att in attempts:
-                if not discover.is_submitted(att):
-                    continue
-                uid = att.get("userId")
+            for uid, att in attempts:
                 if uid:
                     submitted_uids.add(uid)
-                attempt_id = att.get("id")
-                if not attempt_id:
-                    continue
+                attempt_id = discover.attempt_key(course.id, col_id, uid, att)
 
                 name = names.resolve(uid) if uid else discover.NameInfo("", "", "")
                 att_state = state.attempt(attempt_id)
                 sub_ts = discover.submission_timestamp(att)
                 sub_dt = parse_dt(sub_ts)
-                late = bool(due_dt and sub_dt and sub_dt > due_dt)
+                late = discover.is_late(att, due_dt, sub_dt)
                 # Display in the machine's local time (comparisons above stay in UTC).
                 when = sub_dt.astimezone().strftime("%Y-%m-%d %H:%M") if sub_dt else "unknown"
 
@@ -114,7 +128,7 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
                 # NOT abort the whole run — log it and move on so the rest still downloads and
                 # state is saved at the end.
                 # File tuples are (display_name, abs_path, late, when): the display name drops the
-                # "Last_First_username_" prefix used on disk; ``late``/``when`` are this attempt's
+                # "Last_First_login_" prefix used on disk; ``late``/``when`` are this attempt's
                 # flag + submission time, so each file shows its own on-time/late marker (and, for
                 # a late file, the time it arrived) in the dashboard.
                 pfx = f"{name.label}_"
@@ -126,6 +140,7 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
                         saved = process_attempt(
                             client, course, asg_name, att, name, state, config.output_dir,
                             strip_docstrings=config.strip_docstrings,
+                            attempt_key=attempt_id,
                         )
                         saved_files = [(_strip_prefix(s.filename, pfx), s.path, late, when)
                                        for s in saved if not s.skipped]
@@ -138,22 +153,22 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
                             f"{who}'s submission ({type(e).__name__}: {e})"
                         )
 
-                # Detail info for this student+assignment. A student may submit SEVERAL times
-                # in Ultra — each "Submit" is a separate attempt with its own file(s). Show the
-                # UNION of files across all their attempts (deduped by path), while preferring an
-                # on-time attempt for the displayed timestamp/text.
+                # Detail info for this student+assignment. A student may submit SEVERAL times —
+                # each resubmission is another entry in Canvas's submission_history, with its
+                # own file(s). Show the UNION of files across all their attempts (deduped by
+                # path), while preferring an on-time attempt for the displayed timestamp/text.
+                att_text = html_to_text(att.get("body") or "")
                 if uid:
                     info = cell_info.get(uid)
                     if info is None:
                         info = {"when": when, "due": when_str(due_dt), "late": late,
-                                "files": [], "text": att.get("studentSubmission") or "",
-                                "_seen": set()}
+                                "files": [], "text": att_text, "_seen": set()}
                         cell_info[uid] = info
                     elif info["late"] and not late:
                         # This on-time attempt supersedes an earlier late one for the shown time.
                         info["when"] = when
                         info["late"] = late
-                        info["text"] = att.get("studentSubmission") or info["text"]
+                        info["text"] = att_text or info["text"]
                     for fn, pth, lt, wh in detail_files:
                         key = pth or fn
                         if key not in info["_seen"]:
@@ -199,6 +214,7 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
 
             # Record this assignment as a grid/CSV column; compute each cell + detail page.
             course_columns.append((col_id, asg_name, due_dt))
+            points_by_col[col_id] = col.get("points_possible")
             due_passed = bool(due_dt and due_dt <= today)
             for uid in roster:
                 if uid in student_late:
@@ -216,7 +232,10 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
                         avatar=av))
                     cell_detail[(uid, col_id)] = detail_id
                 else:
-                    course_statuses[(uid, col_id)] = "X" if due_passed else ""
+                    # Past due, or Canvas has flagged it missing (which also catches an
+                    # instructor marking it missing by hand, and per-student due dates).
+                    missing_now = due_passed or uid in canvas_missing
+                    course_statuses[(uid, col_id)] = "X" if missing_now else ""
 
             # Missing analysis only makes sense once the due date has passed.
             if due_dt and due_dt <= today:
@@ -326,14 +345,19 @@ def run(config, dry_run: bool = False, open_dashboard: bool = True, client=None)
                         mailto = _missing_mailto(
                             info.email, info.given or info.display, cname, course_num,
                             config.missing_email_new if recent else config.missing_email_old)
+                    recorded = grades.get(course.id, cid, uid)
                     apage_rows.append(AssignmentRow(
                         student=info.display, student_key=uid, status=status,
-                        when=when_val, files=files_val, mailto=mailto, text=text_val))
+                        when=when_val, files=files_val, mailto=mailto, text=text_val,
+                        score=recorded.get("score"), comment=recorded.get("comment") or ""))
                 page_id = sanitize(f"a_{course.id}_{cid}")
                 col_page_id[cid] = page_id
                 data.assignment_pages.append(AssignmentPage(
                     course=course.label, assignment=cname, due=when_str(due_dt_c),
-                    page_id=page_id, rows=apage_rows, gradebook_url=gb_url))
+                    page_id=page_id, rows=apage_rows, gradebook_url=gb_url,
+                    speedgrader_url=speedgrader_url(config, course, cid),
+                    course_id=course.id, assignment_id=cid,
+                    points_possible=points_by_col.get(cid)))
 
             data.status_grids.append(
                 StatusGrid(course=course.label, assignments=[nm for _, nm in ordered_cols],
@@ -387,8 +411,8 @@ def _strip_prefix(filename: str, prefix: str) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Student photos: a real Blackboard avatar where available, else colored initials.
-# Photos are cached under data_dir/avatars so we don't re-fetch every morning.
+# Student photos: the student's real Canvas avatar where they have one, else colored
+# initials. Photos are cached under data_dir/avatars so we don't re-fetch every morning.
 # --------------------------------------------------------------------------- #
 
 _AVATAR_EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/gif": "gif"}
@@ -437,7 +461,9 @@ def _build_avatar(client, config, uid: str, name_info, memo: dict) -> Avatar:
         fresh_none = none_marker.exists() and (time.time() - none_marker.stat().st_mtime) < _NONE_RECHECK_SECS
         if not fresh_none:
             try:
-                result = client.get_avatar(uid)
+                # Canvas hands the avatar URL back on the roster record, so there's no
+                # per-student lookup here — just the (cached) fetch of the image itself.
+                result = client.get_avatar(getattr(name_info, "avatar_url", ""))
             except Exception:  # noqa: BLE001 - a photo is never worth failing the run
                 result = None
             if result:
@@ -541,7 +567,7 @@ def prompt_launch(config) -> str:
     you're away. The actual dialog is drawn by ``osutil`` (native on macOS)."""
     icon_source = config.dialog_icon.strip() if config.dialog_icon else str(config.data_dir / "dialog_icon.png")
     return osutil.ask_run_now(
-        "Download from Blackboard?", "BB Offline Dashboard", confirm_label="Download",
+        "Download from Canvas?", "Canvas Offline Dashboard", confirm_label="Download",
         icon_source=icon_source, cache_dir=config.data_dir, timeout=_LAUNCH_TIMEOUT_SECS,
     )
 
@@ -550,10 +576,14 @@ def check(config, client=None) -> int:
     """Validate config + authentication + course discovery without downloading anything."""
     print(f"Instance:   {config.base_url}")
     print(f"Output dir: {config.output_dir}")
-    client = client or BlackboardClient(config)
+    client = client or CanvasClient(config)
+    # Identify the token's owner. Everything the tool can see is scoped to this account, so
+    # naming it here is the quickest way to catch a token pasted from the wrong place.
     try:
-        token = client.tokens.get_token()
-        print(f"Auth:       OK (token acquired, length {len(token)})")
+        me = discover.get_self(client)
+        who = me.get("name") or me.get("short_name") or "?"
+        login = me.get("login_id") or me.get("id") or ""
+        print(f"Auth:       OK — signed in as {who}" + (f" ({login})" if login else ""))
     except Exception as e:  # noqa: BLE001 - surface any auth failure plainly
         print(f"Auth:       FAILED — {e}")
         return 2
@@ -563,25 +593,138 @@ def check(config, client=None) -> int:
         print(f"Courses:    FAILED — {e}")
         return 3
     print(f"Courses:    {len(courses)} found")
-    # Resolve term ids -> names so you can see the exact semester strings to use in term_filter.
-    term_names = discover.get_term_names(client) if courses else {}
+    # The term name is printed verbatim so you can copy the exact string into term_filter.
     for c in courses:
-        term = term_names.get(c.term_id, "") or c.term_id
+        term = c.term_name or c.term_id
         suffix = f"  [term: {term}]" if term else ""
         print(f"  - {c.code or c.id}: {c.name}{suffix}")
     return 0
 
 
+# --------------------------------------------------------------------------- #
+# Posting local scores back to Canvas — the tool's only write path, and one that
+# has to be asked for twice (config flag + typed confirmation). See docs/GRADEBOOK.md §0.
+# --------------------------------------------------------------------------- #
+
+_POST_CONFIRM_WORD = "post"
+
+
+def post_grades(config, course_arg: str, dry_run: bool = False, force: bool = False,
+                client=None, confirm=input) -> int:
+    if not config.allow_grade_posting:
+        print(
+            "Grade posting is disabled.\n"
+            "\n"
+            "This tool is read-only to Canvas unless you turn that off yourself. To enable it,\n"
+            f"add this to {config.data_dir / 'config.json'}:\n"
+            '\n    "allow_grade_posting": true\n\n'
+            "Even then, nothing is written until you run --post-grades and confirm the changes\n"
+            "it prints. Your dashboard never writes to Canvas either way.",
+            file=sys.stderr,
+        )
+        return 1
+
+    client = client or CanvasClient(config)
+    grades = GradeStore(config.grades_path)
+    names = discover.NameResolver(email_domain=config.student_email_domain)
+
+    try:
+        courses = discover.list_instructor_courses(client, config)
+    except APIError as e:
+        print(f"Could not list courses: {e}", file=sys.stderr)
+        return 1
+    if course_arg != "__ALL__":
+        q = course_arg.lower()
+        courses = [c for c in courses
+                   if q in (c.code or "").lower() or q in (c.name or "").lower()]
+        if not courses:
+            print(f"No course matched '{course_arg}'.", file=sys.stderr)
+            return 1
+
+    all_changes: list[tuple] = []      # (course, [GradeChange, ...])
+    skipped: list[str] = []
+    for course in courses:
+        try:
+            assignments = discover.list_assignments(client, course.id)
+            names.add_roster(discover.get_student_roster(client, course.id))
+            submissions = discover.get_submissions(client, course.id)
+        except APIError as e:
+            print(f"{course.label}: {e}", file=sys.stderr)
+            continue
+
+        postable = []
+        for a in assignments:
+            reason = unpostable_reason(a)
+            if reason:
+                skipped.append(f"{course.label} / {discover.column_name(a)} — {reason}")
+                continue
+            postable.append((str(a["id"]), discover.column_name(a), a.get("points_possible")))
+
+        changes = plan_changes(grades, course, postable, submissions, names)
+        if not force:
+            drifted = [c for c in changes if c.drifted]
+            for c in drifted:
+                skipped.append(
+                    f"{course.label} / {c.assignment_name} / {c.student} — changed in Canvas "
+                    f"since this tool last posted it (use --force to overwrite)")
+            changes = [c for c in changes if not c.drifted]
+        if changes:
+            all_changes.append((course, changes))
+
+    for line in skipped:
+        print(f"skipped: {line}")
+
+    total = sum(len(c) for _, c in all_changes)
+    if not total:
+        print("Nothing to post — Canvas already matches your local gradebook.")
+        return 0
+
+    print(f"\n{total} score(s) would change:\n")
+    for course, changes in all_changes:
+        print(f"  {course.label}")
+        for change in sorted(changes, key=lambda c: (c.assignment_name, c.student)):
+            print(f"    {change.describe()}")
+
+    if dry_run:
+        print("\n--dry-run: nothing was posted.")
+        return 0
+
+    print(f"\nThis writes to Canvas and will be visible to students once grades are posted.")
+    answer = confirm(f"Type '{_POST_CONFIRM_WORD}' to continue (anything else cancels): ")
+    if (answer or "").strip().lower() != _POST_CONFIRM_WORD:
+        print("Cancelled. Nothing was posted.")
+        return 0
+
+    problems: list[str] = []
+    for course, changes in all_changes:
+        problems.extend(post_changes(client, course, changes, grades))
+
+    if problems:
+        print("\nSome grades did not post:", file=sys.stderr)
+        for p in problems:
+            print(f"  {p}", file=sys.stderr)
+        return 1
+    print(f"\nPosted {total} score(s).")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     osutil.enable_utf8_console()
-    parser = argparse.ArgumentParser(description="Blackboard morning submission dashboard")
-    parser.add_argument("--config", help="Path to config JSON (default ~/.bbdash/config.json)")
+    parser = argparse.ArgumentParser(description="Canvas morning submission dashboard")
+    parser.add_argument("--config", help="Path to config JSON (default ~/.canvasdash/config.json)")
     parser.add_argument("--dry-run", action="store_true", help="Analyze + dashboard, download nothing, don't save state")
     parser.add_argument("--no-open", action="store_true", help="Do not auto-open the dashboard")
     parser.add_argument("--no-prompt", action="store_true", help="Skip the run/skip/wait dialog")
     parser.add_argument("--check", action="store_true", help="Validate config + auth + list courses, then exit")
     parser.add_argument("--gradebook", nargs="?", const="__ALL__", metavar="COURSE",
                         help="Open a course's gradebook in the browser (no value = launcher page for all courses)")
+    parser.add_argument("--post-grades", nargs="?", const="__ALL__", metavar="COURSE",
+                        dest="post_grades",
+                        help="Push scores from your local gradebook into Canvas (requires "
+                             "allow_grade_posting; combine with --dry-run to preview)")
+    parser.add_argument("--force", action="store_true",
+                        help="With --post-grades: overwrite scores that were changed in Canvas "
+                             "since this tool last posted them")
     args = parser.parse_args(argv)
 
     try:
@@ -597,11 +740,14 @@ def main(argv: list[str] | None = None) -> int:
         from .gradebook import run_gradebook
         return run_gradebook(config, args.gradebook)
 
+    if args.post_grades is not None:
+        return post_grades(config, args.post_grades, dry_run=args.dry_run, force=args.force)
+
     # Launch prompt (skipped for dry runs, when disabled, or via --no-prompt).
     if not args.dry_run and not args.no_prompt and config.launch_prompt:
         if prompt_launch(config) == "skip":
             later = (r".\install\run.ps1 --no-prompt" if osutil.IS_WINDOWS
-                     else "python3 -m bbdash --no-prompt")
+                     else "python3 -m canvasdash --no-prompt")
             print(f"Not now. Run it later with: {later}")
             return 0
 

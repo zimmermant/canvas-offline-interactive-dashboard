@@ -3,10 +3,10 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from bbdash.api import _response_filename
-from bbdash.codeproc import strip_python_comments, strip_notebook_comments
-from bbdash.config import _parse_weekday, _strip_jsonc
-from bbdash.util import sanitize, parse_dt
+from canvasdash.api import _response_filename
+from canvasdash.codeproc import strip_python_comments, strip_notebook_comments
+from canvasdash.config import _parse_weekday, _strip_jsonc
+from canvasdash.util import sanitize, parse_dt
 
 
 class WeekdayParseTest(unittest.TestCase):

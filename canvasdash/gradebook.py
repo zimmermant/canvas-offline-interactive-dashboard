@@ -1,11 +1,10 @@
-"""Open a course's Blackboard Ultra gradebook in the browser — one click from Download.
+"""Open a course's Canvas gradebook in the browser — one click from Download.
 
 This does NOT automate or download anything. It just navigates you straight to the
-gradebook page so you're one click from "Download → Work Offline with Grade Data",
-instead of clicking through the course each time.
+course's Grades page (and its Modules page) instead of clicking through Canvas each time.
 
-  python -m bbdash --gradebook            # launcher page with a button per course
-  python -m bbdash --gradebook PHYS-220   # open one course's gradebook directly
+  python -m canvasdash --gradebook            # launcher page with a button per course
+  python -m canvasdash --gradebook PHYS-220   # open one course's gradebook directly
 """
 from __future__ import annotations
 
@@ -15,7 +14,7 @@ from pathlib import Path
 
 from . import discover
 from . import osutil
-from .api import BlackboardClient
+from .api import CanvasClient
 
 
 def _e(s: str) -> str:
@@ -32,6 +31,16 @@ def gradebook_url(config, course) -> str:
 
 def content_url(config, course) -> str:
     return config.content_url_template.format(base=config.base_url, course_id=course.id)
+
+
+def speedgrader_url(config, course, assignment_id) -> str:
+    """Deep link into SpeedGrader for one assignment — the Canvas screen you actually grade
+    in, reachable straight from that assignment's page in the dashboard. Empty when the
+    template is blank (the way to turn the link off)."""
+    template = config.speedgrader_url_template
+    if not template:
+        return ""
+    return template.format(base=config.base_url, course_id=course.id, assignment_id=assignment_id)
 
 
 def _open_target(config, target: str) -> None:
@@ -93,9 +102,9 @@ def build_launcher(config, courses, dashboard_href: str = "") -> Path:
         "</style></head><body>"
         + back +
         "<h1>Course Shortcuts</h1>"
-        "<p class='sub'><b>Gradebook</b> jumps to the course's gradebook (then use "
-        "<b>Download → Work Offline with Grade Data</b>).<br>"
-        "<b>Course Content</b> jumps to the course's content outline (handy for uploading "
+        "<p class='sub'><b>Gradebook</b> jumps to the course's Grades page (then use "
+        "<b>Export</b> / <b>Import</b> for offline grade work).<br>"
+        "<b>Course Content</b> jumps to the course's Modules page (handy for uploading "
         "class notes).<br>"
         "Bookmark this page (or drag a button to your Bookmarks Bar).</p>"
         "<div class='grid'>" + "".join(cards) + "</div></body></html>"
@@ -107,14 +116,14 @@ def build_launcher(config, courses, dashboard_href: str = "") -> Path:
 
 
 def run_gradebook(config, arg: str) -> int:
-    client = BlackboardClient(config)
+    client = CanvasClient(config)
     try:
         courses = discover.list_instructor_courses(client, config)
     except Exception as e:  # noqa: BLE001
         print(f"Could not list courses: {e}", file=sys.stderr)
         return 1
     if not courses:
-        print("No courses found (check instructor_username / course_filter).", file=sys.stderr)
+        print("No courses found (check term_filter / course_filter).", file=sys.stderr)
         return 1
 
     if arg == "__ALL__":

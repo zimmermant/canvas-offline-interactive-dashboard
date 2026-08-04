@@ -64,7 +64,7 @@ class StatusGrid:
     assignments: list[str]
     rows: list             # [(student_display, student_key, [GridCell, ...]), ...]
     csv_path: str = ""
-    gradebook_url: str = ""   # link to this course's Blackboard gradebook
+    gradebook_url: str = ""   # link to this course's Canvas gradebook
     assignment_ids: list = field(default_factory=list)  # page_id per column, aligned with `assignments`
 
 
@@ -92,6 +92,8 @@ class AssignmentRow:
     files: list = field(default_factory=list)   # [(name, abs_path), ...]
     mailto: str = ""            # for missing (X): a pre-filled nudge email
     text: str = ""              # typed submission, if any
+    score: "float | None" = None   # score already recorded in the local gradebook
+    comment: str = ""              # comment recorded alongside it
 
 
 @dataclass
@@ -102,6 +104,10 @@ class AssignmentPage:
     page_id: str                # basename of the per-assignment HTML page
     rows: list = field(default_factory=list)     # [AssignmentRow, ...]
     gradebook_url: str = ""
+    speedgrader_url: str = ""   # deep link into SpeedGrader for this assignment
+    course_id: str = ""         # Canvas ids, so a typed score can be saved against the right cell
+    assignment_id: str = ""
+    points_possible: "float | None" = None
 
 
 @dataclass
@@ -221,6 +227,12 @@ def _avatar_img(av, extra_cls: str = "") -> str:
     tip = " title=\"Drag a photo here to add one\"" if av.uid else ""
     return (f'<span class="{cls} initials" style="background:{_e(av.color)}"{data}{tip}>'
             f'{_e(av.initials)}</span>')
+
+
+def _email_of(display: str) -> str:
+    """The trailing '(email)' from a student display string, or ''."""
+    m = _EMAIL_RE.search(display or "")
+    return m.group(1).strip() if m else ""
 
 
 def _student_cell(display: str, key: str, course_str: str = "", avatars: dict = None) -> str:
@@ -401,7 +413,7 @@ def _status_grid_html(grid: StatusGrid, href_map: dict, avatars: dict = None,
 
 def _gb_buttons_for(courses, gb_by_course: dict) -> str:
     """One green button per distinct course present (order preserved), each linking to that
-    course's Blackboard gradebook. Labeled with just the course number (the surrounding
+    course's Canvas gradebook. Labeled with just the course number (the surrounding
     'Online Gradebooks' bar supplies the context)."""
     seen: set = set()
     out = []
@@ -623,6 +635,20 @@ _STYLE = """<style>
            font-weight: 700; color: #fff; background: #2e7d32; border-radius: 7px;
            text-decoration: none; vertical-align: middle; box-shadow: 0 1px 2px rgba(0,0,0,.15); }
   .gbbtn:hover { background: #1b5e20; }
+  .csvbtn { border: 0; cursor: pointer; font-family: inherit; background: #0a58ca; }
+  .csvbtn:hover { background: #0942a0; }
+  .gnote { font-size: .85rem; color: #555; margin: .25rem 0 1rem; }
+  .gnote code { background: #f0f2f5; padding: .1rem .3rem; border-radius: 4px; }
+  td.scorecell { white-space: nowrap; }
+  .scorewrap { display: inline-flex; align-items: center; gap: .4rem; }
+  input.score { width: 4.5rem; padding: .25rem .35rem; font: inherit; text-align: right;
+                border: 1px solid #c6ccd3; border-radius: 5px; }
+  input.score:focus { outline: 2px solid #0a58ca; outline-offset: 1px; }
+  .outof { color: #777; font-size: .85rem; }
+  input.gcomment { width: 11rem; padding: .25rem .35rem; font: inherit; font-size: .9rem;
+                   border: 1px solid #c6ccd3; border-radius: 5px; }
+  .saved { font-size: .8rem; color: #2e7d32; min-width: 5.5rem; display: inline-block; }
+  .saved.bad { color: #c1121f; }
   .gbbar { margin: .6rem 0 1.1rem; display: flex; flex-wrap: wrap; align-items: center;
            row-gap: .5rem; }
   .gbbar .gblabel { font-weight: 700; font-size: 1.05rem; }
@@ -750,10 +776,121 @@ def _assignment_status_cell(row: "AssignmentRow") -> str:
     return "<span class='empty'>—</span>"
 
 
+def _grade_script(page: "AssignmentPage", opener_prefix: str, opener_token: str) -> str:
+    """Client script for the Score inputs: save on blur to the local companion, and build the
+    Canvas-import CSV in the browser.
+
+    The CSV path works with the companion off, which is the point — someone running with
+    ``opener_port: 0`` can still grade and export, they just don't get the autosave."""
+    endpoint = opener_prefix.split("/open?")[0] + "/grade" if opener_prefix else ""
+    cfg = {
+        "endpoint": endpoint,
+        "token": opener_token,
+        "course_id": page.course_id,
+        "assignment_id": page.assignment_id,
+        "assignment": page.assignment,
+        "course": page.course,
+        "points": page.points_possible,
+        # Student rows in display order, for the CSV. Sortable "Family, Given" comes from the
+        # row label with any trailing "(email)" removed.
+        "students": [{"uid": r.student_key,
+                      "name": _EMAIL_RE.sub("", r.student).strip(),
+                      "login": _email_of(r.student).split("@")[0]}
+                     for r in page.rows],
+    }
+    return "<script>window.CD_GRADE=" + json.dumps(cfg) + ";" + r"""
+    (function(){
+      var C = window.CD_GRADE;
+      function flash(wrap, text, bad){
+        var el = wrap.querySelector('.saved');
+        if (!el) return;
+        el.textContent = text;
+        el.className = 'saved' + (bad ? ' bad' : '');
+        if (!bad) setTimeout(function(){ if (el.textContent === text) el.textContent = ''; }, 1600);
+      }
+      function save(wrap){
+        if (!C.endpoint) return;                       // companion disabled: CSV only
+        var scoreEl = wrap.querySelector('.score');
+        var commentEl = wrap.querySelector('.gcomment');
+        var raw = scoreEl.value.trim();
+        if (raw !== '' && isNaN(parseFloat(raw))) { flash(wrap, 'not a number', true); return; }
+        if (raw !== '' && C.points && parseFloat(raw) > C.points) flash(wrap, 'over max', false);
+        fetch(C.endpoint + '?token=' + encodeURIComponent(C.token), {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            course_id: C.course_id, assignment_id: C.assignment_id,
+            user_id: wrap.getAttribute('data-uid'),
+            score: raw, comment: commentEl ? commentEl.value : ''
+          })
+        }).then(function(r){
+          flash(wrap, r.ok ? 'saved ✓' : 'save failed', !r.ok);
+        }).catch(function(){ flash(wrap, 'companion offline', true); });
+      }
+      document.addEventListener('change', function(e){
+        var wrap = e.target.closest ? e.target.closest('.scorewrap') : null;
+        if (wrap) save(wrap);
+      }, true);
+      // Enter moves to the next student's score box, so a whole roster can be typed straight down.
+      document.addEventListener('keydown', function(e){
+        if (e.key !== 'Enter' || !e.target.classList.contains('score')) return;
+        e.preventDefault();
+        e.target.blur();
+        var boxes = Array.prototype.slice.call(document.querySelectorAll('input.score'));
+        var next = boxes[boxes.indexOf(e.target) + 1];
+        if (next) { next.focus(); next.select(); }
+      });
+      function csvCell(v){
+        v = (v === null || v === undefined) ? '' : String(v);
+        return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      }
+      window.cdDownloadCsv = function(){
+        // Canvas matches an import column to an existing assignment by the id in parentheses.
+        var col = C.assignment + ' (' + C.assignment_id + ')';
+        var rows = [
+          ['Student','ID','SIS User ID','SIS Login ID','Section', col],
+          ['    Points Possible','','','','', C.points === null ? '' : C.points]
+        ];
+        C.students.forEach(function(s){
+          var wrap = document.querySelector('.scorewrap[data-uid="' + s.uid + '"]');
+          var score = wrap ? wrap.querySelector('.score').value.trim() : '';
+          rows.push([s.name, s.uid, '', s.login, C.course, score]);
+        });
+        var csv = rows.map(function(r){ return r.map(csvCell).join(','); }).join('\n') + '\n';
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
+        a.download = (C.assignment || 'grades').replace(/[^\w.\- ]+/g, '_') + '.csv';
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        URL.revokeObjectURL(a.href);
+      };
+    })();
+    </script>"""
+
+
+def _score_cell(page: "AssignmentPage", row: "AssignmentRow") -> str:
+    """The Score + comment inputs for one student, pre-filled from the local gradebook.
+
+    ``data-*`` attributes carry the Canvas ids so the save script knows which cell it is
+    writing. Note what is *not* here: any Canvas URL or token. These inputs post to the local
+    companion only."""
+    score = "" if row.score is None else f"{row.score:g}"
+    pts = "" if page.points_possible is None else f"{page.points_possible:g}"
+    out_of = f"<span class='outof'>/ {_e(pts)}</span>" if pts else ""
+    return (
+        f"<span class='scorewrap' data-uid='{_e(row.student_key)}'>"
+        f"<input class='score' type='number' step='any' min='0' inputmode='decimal' "
+        f"value='{_e(score)}' aria-label='Score for {_e(row.student)}'>{out_of}"
+        f"<input class='gcomment' type='text' value='{_e(row.comment)}' "
+        f"placeholder='comment (optional)' aria-label='Comment for {_e(row.student)}'>"
+        f"<span class='saved' aria-live='polite'></span></span>"
+    )
+
+
 def _render_assignment_page(page: "AssignmentPage", opener_prefix: str, opener_token: str,
                             avatars: dict = None, back_href: str = "") -> str:
     """One page per assignment: a row for every student (like the New submissions table) with
-    their status, submission time, and file links — plus the red ✕ + nudge email for missing."""
+    their status, submission time, file links, and a Score box — plus the red ✕ + nudge email
+    for missing. Scores are saved to the local gradebook, never to Canvas."""
     body = []
     for r in page.rows:
         files = ("<br>".join(_file_link(f, opener_prefix, opener_token) for f in r.files)
@@ -763,23 +900,35 @@ def _render_assignment_page(page: "AssignmentPage", opener_prefix: str, opener_t
             f"<td>{_student_cell(r.student, r.student_key, page.course, avatars)}</td>"
             f"<td>{_assignment_status_cell(r)}</td>"
             f"<td>{_e(r.when)}</td>"
-            f"<td class='files'>{files}</td></tr>"
+            f"<td class='files'>{files}</td>"
+            f"<td class='scorecell'>{_score_cell(page, r)}</td></tr>"
         )
     table = ("<table><thead><tr><th>Student</th><th>Status</th><th>Submitted</th>"
-             "<th>Files</th></tr></thead><tbody>" + "".join(body) + "</tbody></table>")
+             "<th>Files</th><th>Score</th></tr></thead><tbody>"
+             + "".join(body) + "</tbody></table>")
     gb = (f"<a class='gbbtn' href='{_e(page.gradebook_url)}' target='_blank'>Online Gradebook</a>"
           if page.gradebook_url else "")
+    # SpeedGrader is where the actual grading happens in Canvas, so link straight into it
+    # for *this* assignment rather than making the instructor navigate there.
+    sg = (f"<a class='gbbtn' href='{_e(page.speedgrader_url)}' target='_blank'>SpeedGrader</a>"
+          if page.speedgrader_url else "")
     title = f"{page.assignment} — {page.course}"
     back = (f"<p class='backlink'><a href='{_e(back_href)}'>&larr; Back to the dashboard</a></p>"
             if back_href else "")
+    note = ("<p class='gnote'>Scores are saved on this machine only. Use "
+            "<b>Download CSV</b> to import them into Canvas, or "
+            "<code>python -m canvasdash --post-grades</code> to push them.</p>")
     return (
         "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-        f"<title>{_e(title)}</title>{_STYLE}{_BBOPEN_SCRIPT}</head><body>"
+        f"<title>{_e(title)}</title>{_STYLE}{_BBOPEN_SCRIPT}"
+        f"{_grade_script(page, opener_prefix, opener_token)}</head><body>"
         f"{back}"
-        f"<h1>{_e(page.assignment)}{gb}</h1>"
+        f"<h1>{_e(page.assignment)}{sg}{gb}"
+        "<button class='gbbtn csvbtn' type='button' onclick='cdDownloadCsv()'>Download CSV</button>"
+        "</h1>"
         f"<p class='sub'>{_e(page.course)} &nbsp;·&nbsp; Due {_e(page.due)}</p>"
-        + table +
+        + note + table +
         "</body></html>"
     )
 
@@ -840,7 +989,7 @@ def prune_old_dashboards(dashboard_dir: Path, keep_stamp: str) -> None:
 
 def render(data: DashboardData, dashboard_dir: Path, keep_previous: bool = True) -> Path:
     stamp = dashboard_stamp(data.generated_at)
-    title = f"Blackboard Offline Interactive Dashboard — {data.generated_at.strftime('%Y-%m-%d %H:%M')}"
+    title = f"Canvas Offline Interactive Dashboard — {data.generated_at.strftime('%Y-%m-%d %H:%M')}"
     dashboard_dir.mkdir(parents=True, exist_ok=True)
 
     # 1) Write a detail page per submission and build a detail_id -> file:// URL map. The
@@ -925,7 +1074,7 @@ def render(data: DashboardData, dashboard_dir: Path, keep_previous: bool = True)
         nav_html,
         "<div id='filterbar' style='display:none'>Showing only <b><span id='filtername'></span></b>"
         " — <a href='#' onclick='bbShowAll();return false;'>Show all students</a></div>",
-        "<h1>Blackboard Offline Interactive Dashboard</h1>",
+        "<h1>Canvas Offline Interactive Dashboard</h1>",
         f"<p class='sub'>Last Updated {_e(data.generated_at.strftime('%A, %B %d, %Y at %I:%M %p'))}"
         f"<br>{counts_html}</p>",
         gb_bar,

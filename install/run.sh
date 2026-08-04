@@ -13,4 +13,4 @@ else
   PY="$(command -v python3)"
 fi
 
-exec "$PY" -m bbdash "$@"
+exec "$PY" -m canvasdash "$@"

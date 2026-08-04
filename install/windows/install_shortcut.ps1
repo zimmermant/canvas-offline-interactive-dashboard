@@ -1,23 +1,23 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Create (or remove) a Start Menu shortcut that runs the BB Offline Dashboard with one
+    Create (or remove) a Start Menu shortcut that runs the Canvas Offline Dashboard with one
     click — the Windows equivalent of the macOS Dock app.
 
 .DESCRIPTION
-    Adds "BB Offline Dashboard" to your Start Menu. Clicking it runs `python -m bbdash` using
+    Adds "Canvas Offline Dashboard" to your Start Menu. Clicking it runs `python -m canvasdash` using
     the project's virtualenv, with no terminal window (it uses pythonw.exe). By default it shows
-    the "Download from Blackboard?" dialog first (so a click gives instant feedback and can be cancelled);
+    the "Download from Canvas?" dialog first (so a click gives instant feedback and can be cancelled);
     pass -NoPrompt to have it just run. The shortcut is branded with the project icon
-    (bbdash/icon.png is resized to 256x256 and saved as ~/.bbdash/icon.ico).
+    (canvasdash/icon.png is resized to 256x256 and saved as ~/.canvasdash/icon.ico).
 
     Per-user, no admin rights required. Remove it with -Remove.
 
 .PARAMETER Name
-    Shortcut name (the Start Menu label). Default "BB Offline Dashboard".
+    Shortcut name (the Start Menu label). Default "Canvas Offline Dashboard".
 
 .PARAMETER NoPrompt
-    Make the shortcut run immediately with no "Download from Blackboard?" dialog.
+    Make the shortcut run immediately with no "Download from Canvas?" dialog.
 
 .PARAMETER Remove
     Remove the shortcut (and the generated icon) instead of creating it.
@@ -33,7 +33,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Name = "BB Offline Dashboard",
+    [string]$Name = "Canvas Offline Dashboard",
     [switch]$NoPrompt,
     [switch]$Remove
 )
@@ -43,7 +43,7 @@ $ErrorActionPreference = 'Stop'
 $ProjectDir = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $StartMenu  = [Environment]::GetFolderPath('Programs')
 $LnkPath    = Join-Path $StartMenu "$Name.lnk"
-$IcoPath    = Join-Path $env:USERPROFILE '.bbdash\icon.ico'
+$IcoPath    = Join-Path $env:USERPROFILE '.canvasdash\icon.ico'
 
 if ($Remove) {
     foreach ($p in @($LnkPath, $IcoPath)) {
@@ -64,7 +64,7 @@ if (-not (Test-Path $pyw)) {
     Write-Warning "No project venv found; using $pyw (make sure 'requests' is installed for it)."
 }
 
-# Build a 256x256 .ico from bbdash/icon.png (best effort; skip the custom icon if it fails).
+# Build a 256x256 .ico from canvasdash/icon.png (best effort; skip the custom icon if it fails).
 function New-IcoFromPng {
     param([string]$Png, [string]$Ico)
     Add-Type -AssemblyName System.Drawing
@@ -100,7 +100,7 @@ function New-IcoFromPng {
 }
 
 $iconOk = $false
-$pngIcon = Join-Path $ProjectDir 'bbdash\icon.png'
+$pngIcon = Join-Path $ProjectDir 'canvasdash\icon.png'
 if (Test-Path $pngIcon) {
     try {
         New-Item -ItemType Directory -Force -Path (Split-Path $IcoPath) | Out-Null
@@ -111,15 +111,15 @@ if (Test-Path $pngIcon) {
     }
 }
 
-# --no-prompt unless the dialog is wanted (default: show the "Download from Blackboard?" dialog).
-$arguments = if ($NoPrompt) { '-m bbdash --no-prompt' } else { '-m bbdash' }
+# --no-prompt unless the dialog is wanted (default: show the "Download from Canvas?" dialog).
+$arguments = if ($NoPrompt) { '-m canvasdash --no-prompt' } else { '-m canvasdash' }
 
 $ws = New-Object -ComObject WScript.Shell
 $lnk = $ws.CreateShortcut($LnkPath)
 $lnk.TargetPath = $pyw
 $lnk.Arguments = $arguments
 $lnk.WorkingDirectory = $ProjectDir
-$lnk.Description = 'Download Blackboard submissions and open the morning dashboard'
+$lnk.Description = 'Download Canvas submissions and open the morning dashboard'
 $lnk.WindowStyle = 7  # minimized (pythonw shows nothing anyway; belt and suspenders)
 if ($iconOk) { $lnk.IconLocation = "$IcoPath,0" }
 $lnk.Save()

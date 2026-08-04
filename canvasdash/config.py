@@ -1,6 +1,6 @@
 """Configuration loading.
 
-Credentials come from a JSON config file (default ``~/.bbdash/config.json``) and
+Credentials come from a JSON config file (default ``~/.canvasdash/config.json``) and
 may be overridden by environment variables. The config file should be readable only by
 you (the loader enforces 0600 permissions on it where possible).
 """
@@ -12,7 +12,7 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_CONFIG_PATH = Path.home() / ".bbdash" / "config.json"
+DEFAULT_CONFIG_PATH = Path.home() / ".canvasdash" / "config.json"
 
 # Default bodies for the "you're missing an assignment" nudge emails. Placeholders
 # {first_name}, {assignment}, and {course_number} are filled in per student; any other
@@ -38,17 +38,13 @@ class ConfigError(Exception):
 
 @dataclass
 class Config:
-    # --- Required: identifies and authenticates against your Blackboard instance ---
-    domain: str                 # e.g. "blackboard.fmarion.edu"
-    application_key: str        # OAuth Application Key from developer.blackboard.com
-    application_secret: str     # OAuth Application Secret (keep private!)
-
-    # --- Strongly recommended: scope discovery to the courses you teach ---
-    instructor_username: str = ""   # your Blackboard username, e.g. "lengelhardt"
+    # --- Required: identifies and authenticates against your Canvas instance ---
+    domain: str                 # e.g. "canvas.fmarion.edu"
+    access_token: str           # personal access token (Canvas > Account > Settings)
 
     # --- Optional behavior ---
-    output_dir: Path = field(default_factory=lambda: Path.home() / "BB Offline Dashboard")
-    data_dir: Path = field(default_factory=lambda: Path.home() / ".bbdash")
+    output_dir: Path = field(default_factory=lambda: Path.home() / "Canvas Offline Dashboard")
+    data_dir: Path = field(default_factory=lambda: Path.home() / ".canvasdash")
     # Restrict which courses are watched. term_filter is the recommended default: semester
     # names (e.g. ["Fall 2026"]), matched case-insensitively against each course's term.
     # course_filter is the alternative: specific course IDs or codes. Empty = all courses.
@@ -67,7 +63,7 @@ class Config:
     # Set to 0 to disable (dashboard falls back to plain file:// links).
     opener_port: int = 8765
     # Used to show a student's email after their name. If the API doesn't return an email,
-    # it's constructed as <username>@<student_email_domain>.
+    # it's constructed as <login_id>@<student_email_domain>.
     student_email_domain: str = "g.fmarion.edu"
     # macOS app to open the finished dashboard in (Safari handles the companion links most
     # reliably). Set to "" to use your system default browser instead.
@@ -86,18 +82,27 @@ class Config:
     # Show a "Run now / Skip today / Wait until <time>" dialog before each run.
     # Set to false for fully unattended runs (no dialog).
     launch_prompt: bool = True
-    # URL template for the "--gradebook" shortcut. {base} = instance URL, {course_id} = pk1.
-    # If this doesn't land on the gradebook for your Ultra version, just edit the path here.
-    gradebook_url_template: str = "{base}/ultra/courses/{course_id}/grades?gradebookView=list"
-    # URL template for the "Course Content" shortcut (jumps to the course's content outline,
+    # URL template for the "--gradebook" shortcut. {base} = instance URL, {course_id} = Canvas
+    # course id. Edit the path here if your institution themes Canvas onto a different route.
+    gradebook_url_template: str = "{base}/courses/{course_id}/gradebook"
+    # URL template for the "Course Content" shortcut (jumps to the course's modules page,
     # handy for uploading class notes). Same {base}/{course_id} substitutions as the gradebook.
-    content_url_template: str = "{base}/ultra/courses/{course_id}/outline"
+    content_url_template: str = "{base}/courses/{course_id}/modules"
+    # URL template for the per-assignment SpeedGrader link on each assignment page.
+    # {base}, {course_id}, and {assignment_id} are substituted. Set to "" to omit the link.
+    speedgrader_url_template: str = (
+        "{base}/courses/{course_id}/gradebook/speed_grader?assignment_id={assignment_id}")
     # Optional custom icon for the launch dialog (path to a .png or .icns). Empty = default;
-    # but ~/.bbdash/dialog_icon.png is auto-detected and used if present.
+    # but ~/.canvasdash/dialog_icon.png is auto-detected and used if present.
     dialog_icon: str = ""
-    # Show student photos in the dashboard (real Blackboard photo where available, else a
-    # colored initials badge). Photos are cached locally in data_dir/avatars.
+    # Show student photos in the dashboard (the student's real Canvas avatar where they have
+    # one, else a colored initials badge). Photos are cached locally in data_dir/avatars.
     student_photos: bool = True
+    # Allow `--post-grades` to write scores from the local gradebook back into Canvas.
+    # OFF by default: with it false the tool only ever issues read-only GETs. Turning it on
+    # does NOT make the dashboard write anything — posting stays a separate, confirmed
+    # command (see docs/GRADEBOOK.md).
+    allow_grade_posting: bool = False
 
     @property
     def base_url(self) -> str:
@@ -111,8 +116,13 @@ class Config:
         return self.data_dir / "state.json"
 
     @property
-    def token_cache_path(self) -> Path:
-        return self.data_dir / "token_cache.json"
+    def grades_path(self) -> Path:
+        return self.data_dir / "grades.json"
+
+    @property
+    def gradebook_dir(self) -> Path:
+        # Exported gradebook CSVs sit with the submissions, where they're easy to find.
+        return self.output_dir / "Gradebook"
 
     @property
     def dashboard_dir(self) -> Path:
@@ -205,11 +215,11 @@ def load_config(path: str | os.PathLike | None = None, require_credentials: bool
     """Load config from a JSON file, then apply environment-variable overrides.
 
     Environment overrides (handy for testing / CI):
-      BB_DOMAIN, BB_APPLICATION_KEY, BB_APPLICATION_SECRET, BB_INSTRUCTOR_USERNAME
+      CANVAS_DOMAIN, CANVAS_ACCESS_TOKEN
 
-    ``require_credentials=False`` allows loading with the Blackboard domain/key/secret
-    absent — used by the standalone "open file" companion, which only needs output_dir,
-    data_dir, and opener_port and never contacts Blackboard.
+    ``require_credentials=False`` allows loading with the Canvas domain/token absent — used
+    by the standalone "open file" companion, which only needs output_dir, data_dir, and
+    opener_port and never contacts Canvas.
     """
     cfg_path = _expand(path) if path else DEFAULT_CONFIG_PATH
     data: dict = {}
@@ -222,17 +232,15 @@ def load_config(path: str | os.PathLike | None = None, require_credentials: bool
 
     # Environment overrides take precedence.
     env_map = {
-        "domain": "BB_DOMAIN",
-        "application_key": "BB_APPLICATION_KEY",
-        "application_secret": "BB_APPLICATION_SECRET",
-        "instructor_username": "BB_INSTRUCTOR_USERNAME",
+        "domain": "CANVAS_DOMAIN",
+        "access_token": "CANVAS_ACCESS_TOKEN",
     }
     for field_name, env_name in env_map.items():
         if os.environ.get(env_name):
             data[field_name] = os.environ[env_name]
 
     if require_credentials:
-        missing = [k for k in ("domain", "application_key", "application_secret") if not data.get(k)]
+        missing = [k for k in ("domain", "access_token") if not data.get(k)]
         if missing:
             raise ConfigError(
                 "Missing required config value(s): "
@@ -243,11 +251,9 @@ def load_config(path: str | os.PathLike | None = None, require_credentials: bool
 
     return Config(
         domain=data.get("domain", ""),
-        application_key=data.get("application_key", ""),
-        application_secret=data.get("application_secret", ""),
-        instructor_username=data.get("instructor_username", ""),
-        output_dir=_expand(data.get("output_dir", Path.home() / "BB Offline Dashboard")),
-        data_dir=_expand(data.get("data_dir", Path.home() / ".bbdash")),
+        access_token=data.get("access_token", ""),
+        output_dir=_expand(data.get("output_dir", Path.home() / "Canvas Offline Dashboard")),
+        data_dir=_expand(data.get("data_dir", Path.home() / ".canvasdash")),
         term_filter=list(data.get("term_filter", [])),
         course_filter=list(data.get("course_filter", [])),
         weekly_roundup_weekday=_parse_weekday(data.get("weekly_roundup_weekday", 0)),
@@ -262,11 +268,15 @@ def load_config(path: str | os.PathLike | None = None, require_credentials: bool
         strip_docstrings=bool(data.get("strip_docstrings", True)),
         launch_prompt=bool(data.get("launch_prompt", True)),
         gradebook_url_template=data.get(
-            "gradebook_url_template", "{base}/ultra/courses/{course_id}/grades?gradebookView=list"),
+            "gradebook_url_template", "{base}/courses/{course_id}/gradebook"),
         content_url_template=data.get(
-            "content_url_template", "{base}/ultra/courses/{course_id}/outline"),
+            "content_url_template", "{base}/courses/{course_id}/modules"),
+        speedgrader_url_template=data.get(
+            "speedgrader_url_template",
+            "{base}/courses/{course_id}/gradebook/speed_grader?assignment_id={assignment_id}"),
         dialog_icon=data.get("dialog_icon", ""),
         student_photos=bool(data.get("student_photos", True)),
+        allow_grade_posting=bool(data.get("allow_grade_posting", False)),
     )
 
 

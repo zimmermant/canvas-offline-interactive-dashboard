@@ -33,12 +33,12 @@ Options:
 | Flag | Effect |
 |---|---|
 | `-Time 07:30` | Daily run time, 24-hour `HH:mm` (default `06:00`). |
-| `-NoPrompt` | Run the dashboard fully unattended (no "Download from Blackboard?" dialog). |
+| `-NoPrompt` | Run the dashboard fully unattended (no "Download from Canvas?" dialog). |
 | `-SkipOpener` | Don't install the opener companion task. |
 
 Example: `... install_tasks.ps1 -Time 07:15 -NoPrompt`
 
-This creates two tasks under **Task Scheduler Library → BBReport**:
+This creates two tasks under **Task Scheduler Library → CanvasDash**:
 
 - **MorningReport** — runs at logon *and* daily at your chosen time. If the PC was off or
   asleep at that time, it wakes the machine and runs the missed job as soon as it can
@@ -52,16 +52,16 @@ This creates two tasks under **Task Scheduler Library → BBReport**:
 
 ```powershell
 # Run the dashboard immediately (don't wait for the schedule):
-Start-ScheduledTask -TaskPath '\BBReport\' -TaskName 'MorningReport'
+Start-ScheduledTask -TaskPath '\CanvasDash\' -TaskName 'MorningReport'
 
 # Start the opener now (otherwise it starts at your next logon):
-Start-ScheduledTask -TaskPath '\BBReport\' -TaskName 'Opener'
+Start-ScheduledTask -TaskPath '\CanvasDash\' -TaskName 'Opener'
 ```
 
 Output is logged (the Windows equivalent of launchd's `.out`/`.err` files) to:
 
-- `%USERPROFILE%\.bbdash\task_dashboard.log` / `task_dashboard.err.log`
-- `%USERPROFILE%\.bbdash\task_opener.log` / `task_opener.err.log`
+- `%USERPROFILE%\.canvasdash\task_dashboard.log` / `task_dashboard.err.log`
+- `%USERPROFILE%\.canvasdash\task_opener.log` / `task_opener.err.log`
 
 ## Uninstall
 
@@ -69,7 +69,7 @@ Output is logged (the Windows equivalent of launchd's `.out`/`.err` files) to:
 powershell -ExecutionPolicy Bypass -File install\windows\uninstall_tasks.ps1
 ```
 
-Removes both tasks and the `\BBReport\` folder from Task Scheduler. A currently-running
+Removes both tasks and the `\CanvasDash\` folder from Task Scheduler. A currently-running
 opener may keep its `python.exe` alive until you log off; end it in Task Manager if you need
 port 8765 freed right away.
 
@@ -81,14 +81,14 @@ For a click-to-run launcher (the Windows counterpart of the macOS Dock app):
 powershell -ExecutionPolicy Bypass -File install\windows\install_shortcut.ps1
 ```
 
-Adds **"BB Offline Dashboard"** to your Start Menu. It runs `python -m bbdash` via the venv's
-windowless `pythonw.exe` (no console window), shows the "Download from Blackboard?" dialog, then builds and
-opens the dashboard. It's branded with `bbdash/icon.png` (resized to a 256×256 `.ico` in
-`~/.bbdash/icon.ico`).
+Adds **"Canvas Offline Dashboard"** to your Start Menu. It runs `python -m canvasdash` via the venv's
+windowless `pythonw.exe` (no console window), shows the "Download from Canvas?" dialog, then builds and
+opens the dashboard. It's branded with `canvasdash/icon.png` (resized to a 256×256 `.ico` in
+`~/.canvasdash/icon.ico`).
 
 | Flag | Effect |
 |---|---|
-| `-NoPrompt` | Run immediately, skipping the "Download from Blackboard?" dialog. |
+| `-NoPrompt` | Run immediately, skipping the "Download from Canvas?" dialog. |
 | `-Name "Label"` | Use a different Start Menu label. |
 | `-Remove` | Remove the shortcut and its generated icon. |
 

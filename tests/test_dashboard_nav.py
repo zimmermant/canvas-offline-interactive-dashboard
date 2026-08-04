@@ -4,7 +4,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from bbdash.dashboard import render, DashboardData
+from canvasdash.dashboard import render, DashboardData
 
 
 def _render(d, y, mo, day, h, mi, keep=True):

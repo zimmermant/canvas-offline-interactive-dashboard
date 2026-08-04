@@ -4,9 +4,9 @@ import json
 import unittest
 from urllib.parse import unquote
 
-from bbdash.config import (Config, DEFAULT_MISSING_EMAIL_NEW, DEFAULT_MISSING_EMAIL_OLD,
+from canvasdash.config import (Config, DEFAULT_MISSING_EMAIL_NEW, DEFAULT_MISSING_EMAIL_OLD,
                            _strip_jsonc)
-from bbdash.main import _missing_mailto, _missing_mailto_group, _fill_email
+from canvasdash.main import _missing_mailto, _missing_mailto_group, _fill_email
 
 
 def _body(mailto: str) -> str:

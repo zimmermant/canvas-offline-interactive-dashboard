@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""One-time credential setup for the Blackboard morning-dashboard tool (BYOK).
+"""One-time credential setup for the Canvas morning-dashboard tool.
 
 Two ways to run it:
 
     python3 setup_config.py                # DEFAULT: create the config file and open it in your
                                            # editor so you can paste your values in and save.
-    python3 setup_config.py --interactive  # type answers at prompts instead (masked Secret).
+    python3 setup_config.py --interactive  # type answers at prompts instead (masked token).
 
-Either way it writes ~/.bbdash/config.json with owner-only permissions (chmod 600 on
-macOS/Linux). Your Secret is stored only in that local, permission-restricted file. This script
-has NO third-party dependencies — it uses only the Python standard library.
+Either way it writes ~/.canvasdash/config.json with owner-only permissions (chmod 600 on
+macOS/Linux). Your access token is stored only in that local, permission-restricted file. This
+script has NO third-party dependencies — it uses only the Python standard library.
 
 This matches the tool's existing configuration system (a JSON config file, with optional
 environment-variable overrides). It does not introduce a separate .env mechanism.
@@ -23,16 +23,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-CONFIG_DIR = Path.home() / ".bbdash"
+CONFIG_DIR = Path.home() / ".canvasdash"
 CONFIG_PATH = CONFIG_DIR / "config.json"
 
 # Template written on first run (default, file-based setup). Placeholders make it obvious what
 # to replace; domain/email are pre-filled for FMU (edit if your institution differs).
 _TEMPLATE = {
-    "domain": "blackboard.fmarion.edu",
-    "application_key": "PASTE-YOUR-APPLICATION-KEY-HERE",
-    "application_secret": "PASTE-YOUR-APPLICATION-SECRET-HERE",
-    "instructor_username": "your-blackboard-username",
+    "domain": "canvas.fmarion.edu",
+    "access_token": "PASTE-YOUR-CANVAS-ACCESS-TOKEN-HERE",
     "term_filter": ["Fall 2026"],
     "course_filter": [],
     "student_email_domain": "g.fmarion.edu",
@@ -132,17 +130,17 @@ def _verify_command() -> str:
     if os.name == "nt":
         venv_py = project_dir / ".venv" / "Scripts" / "python.exe"
         if venv_py.exists():
-            return r".\.venv\Scripts\python.exe -m bbdash --check"
+            return r".\.venv\Scripts\python.exe -m canvasdash --check"
         # No venv found: run.ps1 auto-detects an interpreter and is the safest thing to suggest.
         return r".\install\run.ps1 --check"
     venv_py = project_dir / ".venv" / "bin" / "python"
     if venv_py.exists():
-        return ".venv/bin/python -m bbdash --check"
-    return "python3 -m bbdash --check"
+        return ".venv/bin/python -m canvasdash --check"
+    return "python3 -m canvasdash --check"
 
 
 def _normalize_base_url(raw: str) -> str:
-    """Accept a full Blackboard URL and reduce it to scheme + host (no trailing path/slash)."""
+    """Accept a full Canvas URL and reduce it to scheme + host (no trailing path/slash)."""
     raw = raw.strip().rstrip("/")
     if not raw:
         return raw
@@ -165,13 +163,31 @@ def _utf8_console() -> None:
                 pass
 
 
+def _warn_if_legacy_config() -> None:
+    """Point out a leftover Blackboard-era config, once, without touching it.
+
+    Canvas credentials are a different shape and the old state file keys Blackboard attempt
+    ids, so there is nothing to migrate — but silently ignoring ~/.bbdash would leave someone
+    wondering where their settings went."""
+    legacy = Path.home() / ".bbdash"
+    if not legacy.exists():
+        return
+    print(f"Note: found a Blackboard-era config folder at {legacy}.")
+    print("      It is left untouched, and so are any submissions already downloaded to")
+    print('      "~/BB Offline Dashboard". Canvas needs a fresh config (a token instead of an')
+    print("      app key/secret), so start clean here rather than copying the old one.\n")
+
+
 def _print_header() -> None:
     print("=" * 68)
-    print(" Blackboard Morning Dashboard — credential setup")
+    print(" Canvas Morning Dashboard — credential setup")
     print("=" * 68)
-    print("You'll need: your Blackboard Base URL, your Application KEY and")
-    print("SECRET (from developer.anthology.com), and your Blackboard username.")
-    print("Reminder: the Application KEY is NOT the Application ID.\n")
+    print("You'll need two things, and no help from campus IT:")
+    print("  1. Your Canvas Base URL (the host in your browser's address bar).")
+    print("  2. A personal access token you generate yourself:")
+    print("     Canvas > Account > Settings > Approved Integrations >")
+    print('     "+ New Access Token". Copy it when shown — Canvas only shows it once.\n')
+    _warn_if_legacy_config()
 
 
 def _write_json(path: Path, data: dict) -> None:
@@ -210,10 +226,8 @@ def _file_setup() -> int:
         _write_json(CONFIG_PATH, _TEMPLATE)
         print(f"Created a template config:\n    {CONFIG_PATH}")
         print("\nOpening it in your editor. Replace the placeholders, then SAVE:")
-        print("    • application_key     — your Application KEY (NOT the Application ID)")
-        print("    • application_secret  — your Application Secret")
-        print("    • instructor_username — your Blackboard username")
-        print("    • domain              — Base URL (pre-filled: blackboard.fmarion.edu — edit if different)")
+        print("    • access_token        — the token you generated in Canvas")
+        print("    • domain              — Base URL (pre-filled: canvas.fmarion.edu — edit if different)")
         print('    • term_filter         — semester(s) to watch, e.g. ["Fall 2026"]  (or [] for all courses)')
 
     _open_in_editor(CONFIG_PATH)
@@ -222,10 +236,10 @@ def _file_setup() -> int:
     print(f"    {_verify_command()}")
     print("It lists your courses with their exact term names — copy one into 'term_filter'")
     print("if you want to narrow to a single semester.")
-    print("\nPrefer typing answers at prompts instead (with a masked Secret)? Re-run with:")
+    print("\nPrefer typing answers at prompts instead (with a masked token)? Re-run with:")
     print("    ...setup_config.py --interactive")
-    print("\nIf --check fails with HTTP 401, your campus IT hasn't approved your Application ID")
-    print("yet (see IT_APPROVAL_EMAIL.md) — expected until they do.")
+    print("\nIf --check fails with HTTP 401, the token was mistyped or has been revoked —")
+    print("generate a fresh one in Canvas and paste it in again.")
     return 0
 
 
@@ -240,11 +254,9 @@ def _interactive_setup() -> int:
             return 0
 
     base_url = _normalize_base_url(
-        _prompt("Blackboard Base URL (e.g. https://blackboard.yourschool.edu)")
+        _prompt("Canvas Base URL (e.g. https://canvas.yourschool.edu)")
     )
-    application_key = _prompt("Application Key")
-    application_secret = _prompt("Application Secret (hidden)", secret=True)
-    instructor_username = _prompt("Your Blackboard username (e.g. jsmith)")
+    access_token = _prompt("Canvas access token (hidden)", secret=True)
 
     print("\nOptional: restrict which courses the tool watches (recommended).")
     print("Easiest is by SEMESTER — type the term name, e.g. 'Fall 2026' (you can list several,")
@@ -265,9 +277,7 @@ def _interactive_setup() -> int:
 
     config = {
         "domain": base_url,
-        "application_key": application_key,
-        "application_secret": application_secret,
-        "instructor_username": instructor_username,
+        "access_token": access_token,
         "term_filter": term_filter,
         "course_filter": course_filter,
     }
@@ -282,8 +292,8 @@ def _interactive_setup() -> int:
     print(f"    {_verify_command()}")
     print("It lists your courses with their exact term names — copy one into 'term_filter'")
     print("in the config if you want to narrow to a single semester.")
-    print("\nIf that fails with HTTP 401, your campus IT has not yet approved your")
-    print("Application ID (see IT_APPROVAL_EMAIL.md). That is expected until they do.")
+    print("\nIf that fails with HTTP 401, the token was mistyped or has been revoked —")
+    print("generate a fresh one in Canvas and re-run this script.")
     return 0
 
 

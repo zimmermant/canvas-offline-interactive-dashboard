@@ -14,20 +14,20 @@
     1. Replace the placeholders below: __PROJECT_DIR__ = the absolute path to this project
        folder, and __HOME__ = your home directory (e.g. /Users/yourname). launchd needs
        absolute paths — it does NOT expand "~".
-    2. mkdir -p ~/.bbdash   (so launchd can write its logs)
-    3. cp install/launchagents/com.fmu.bbdash.plist ~/Library/LaunchAgents/
-    4. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.bbdash.plist
-       (older macOS: launchctl load -w ~/Library/LaunchAgents/com.fmu.bbdash.plist)
+    2. mkdir -p ~/.canvasdash   (so launchd can write its logs)
+    3. cp install/launchagents/com.fmu.canvasdash.plist ~/Library/LaunchAgents/
+    4. launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.fmu.canvasdash.plist
+       (older macOS: launchctl load -w ~/Library/LaunchAgents/com.fmu.canvasdash.plist)
     To stop it:
-       launchctl bootout gui/$(id -u)/com.fmu.bbdash
-       (older macOS: launchctl unload ~/Library/LaunchAgents/com.fmu.bbdash.plist)
+       launchctl bootout gui/$(id -u)/com.fmu.canvasdash
+       (older macOS: launchctl unload ~/Library/LaunchAgents/com.fmu.canvasdash.plist)
 
-  Logs are written to ~/.bbdash/launchd.out / launchd.err for troubleshooting.
+  Logs are written to ~/.canvasdash/launchd.out / launchd.err for troubleshooting.
 -->
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.fmu.bbdash</string>
+    <string>com.fmu.canvasdash</string>
 
     <key>ProgramArguments</key>
     <array>
@@ -46,8 +46,8 @@
     </dict>
 
     <key>StandardOutPath</key>
-    <string>__HOME__/.bbdash/launchd.out</string>
+    <string>__HOME__/.canvasdash/launchd.out</string>
     <key>StandardErrorPath</key>
-    <string>__HOME__/.bbdash/launchd.err</string>
+    <string>__HOME__/.canvasdash/launchd.err</string>
 </dict>
 </plist>

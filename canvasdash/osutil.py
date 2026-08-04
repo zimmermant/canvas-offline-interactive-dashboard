@@ -115,7 +115,7 @@ def open_mail(mailto_url: str) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Launch dialog ("Download from Blackboard?")
+# Launch dialog ("Download from Canvas?")
 # --------------------------------------------------------------------------- #
 
 def ask_run_now(message: str, title: str, *, confirm_label: str = "Run Now", icon_source="",

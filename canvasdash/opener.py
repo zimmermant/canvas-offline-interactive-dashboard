@@ -4,19 +4,27 @@ The morning dashboard links to ``http://127.0.0.1:<port>/open?path=<file>&token=
 a filename makes your browser call this local server, which runs the macOS ``open`` command
 so the file launches in its normal application (your editor, Numbers, Preview, ...).
 
-Run it continuously in the background via the ``com.fmu.bbdash-opener`` launchd agent, or
-manually with:  ``python -m bbdash.opener``
+Run it continuously in the background via the ``com.fmu.canvasdash-opener`` launchd agent, or
+manually with:  ``python -m canvasdash.opener``
 
 It also accepts student photos dragged onto a thumbnail in the dashboard:
 ``POST http://127.0.0.1:<port>/avatar?token=<t>&uid=<id>&ext=<jpg|png|gif>`` with the image
 bytes as the body saves the photo into ``<data_dir>/avatars`` so the next dashboard embeds it.
+
+And it records scores typed into the dashboard:
+``POST http://127.0.0.1:<port>/grade?token=<t>`` with a small JSON body
+``{course_id, assignment_id, user_id, score, comment}`` writes that one cell into
+``<data_dir>/grades.json``.
 
 Safety:
   - binds to 127.0.0.1 only (never reachable from the network);
   - requires a secret token, shared through a 0600 file in your data dir, so a random web
     page you visit can't drive it;
   - only opens files located under your configured ``output_dir`` (or the avatars cache);
-  - only writes image files, into the avatars cache, with a sanitized filename.
+  - only writes image files, into the avatars cache, with a sanitized filename;
+  - **never talks to Canvas.** ``/grade`` writes a local file and stops there; publishing those
+    scores is the separate ``--post-grades`` command. No page this tool generates ever holds a
+    Canvas token.
 """
 from __future__ import annotations
 
@@ -34,6 +42,9 @@ from .util import sanitize
 
 MAX_AVATAR_BYTES = 8 * 1024 * 1024          # reject anything larger than 8 MB
 AVATAR_EXTS = {"jpg", "jpeg", "png", "gif"}  # image types we accept for a dropped photo
+MAX_GRADE_BYTES = 16 * 1024                 # a score + a short comment; nothing large
+MAX_COMMENT_CHARS = 4000
+MAX_SCORE = 10_000                          # generous, but rules out a fat-fingered paste
 
 
 def get_or_create_token(config: Config) -> str:
@@ -69,9 +80,9 @@ def make_handler(config: Config, token: str):
     output_root = Path(config.output_dir)
     avatars_root = Path(config.data_dir) / "avatars"  # where dropped photos are saved
     # Files we're allowed to OPEN: submissions, plus cached avatars, plus the whole demo tree
-    # (~/.bbdash_demo holds the demo's submissions, dashboard, and avatars) so the demo's file
+    # (~/.canvasdash_demo holds the demo's submissions, dashboard, and avatars) so the demo's file
     # links and thumbnails work through the one running companion.
-    open_roots = [output_root, avatars_root, Path.home() / ".bbdash_demo"]
+    open_roots = [output_root, avatars_root, Path.home() / ".canvasdash_demo"]
     code_app = config.code_editor_app
     # Normalize to a set of lowercase extensions with a leading dot.
     code_exts = {("." + e.lstrip(".")).lower() for e in config.code_extensions}
@@ -146,8 +157,11 @@ def make_handler(config: Config, token: str):
             osutil.open_mail(url)
             self._reply(200, b"ok")
 
-        def do_POST(self):  # noqa: N802 - save a photo dragged onto a dashboard thumbnail
+        def do_POST(self):  # noqa: N802 - dropped photo, or a score typed in the dashboard
             parsed = urlparse(self.path)
+            if parsed.path == "/grade":
+                self._handle_grade(parse_qs(parsed.query))
+                return
             if parsed.path != "/avatar":
                 self._reply(404, b"not found")
                 return
@@ -187,6 +201,59 @@ def make_handler(config: Config, token: str):
             self._reply(200, json.dumps({"path": str(dest.resolve())}).encode(),
                         "application/json; charset=utf-8")
 
+        def _handle_grade(self, qs):
+            """Record one score (and optional comment) typed into the dashboard.
+
+            This writes to the **local** grades file and nothing else. It deliberately does not
+            touch Canvas: publishing is the separate, confirmed ``--post-grades`` command, so a
+            stray keystroke in a browser can never change a real gradebook."""
+            if qs.get("token", [""])[0] != token:
+                self._reply(403, b"bad token")
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if length <= 0 or length > MAX_GRADE_BYTES:
+                self._reply(413, b"bad body size")
+                return
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                self._reply(400, b"body is not JSON")
+                return
+
+            course_id = str(payload.get("course_id", "")).strip()
+            assignment_id = str(payload.get("assignment_id", "")).strip()
+            user_id = str(payload.get("user_id", "")).strip()
+            if not (course_id and assignment_id and user_id):
+                self._reply(400, b"missing course_id, assignment_id, or user_id")
+                return
+
+            raw_score = payload.get("score")
+            if raw_score is None or str(raw_score).strip() == "":
+                score = None                       # an emptied input clears the cell
+            else:
+                try:
+                    score = float(str(raw_score).strip())
+                except ValueError:
+                    self._reply(400, b"score must be a number")
+                    return
+                if score < 0 or score > MAX_SCORE:
+                    self._reply(400, b"score out of range")
+                    return
+
+            comment = str(payload.get("comment") or "")[:MAX_COMMENT_CHARS]
+            try:
+                from .grades import GradeStore
+                store = GradeStore(config.grades_path)
+                record = store.set_score(course_id, assignment_id, user_id, score, comment)
+            except OSError as e:
+                self._reply(500, f"save failed: {e}".encode())
+                return
+            self._reply(200, json.dumps({"saved": True, "score": record.get("score")}).encode(),
+                        "application/json; charset=utf-8")
+
         def log_message(self, *args):  # keep the launchd log quiet
             pass
 
@@ -198,7 +265,7 @@ def serve(config: Config) -> None:
     handler = make_handler(config, token)
     server = HTTPServer(("127.0.0.1", config.opener_port), handler)
     print(
-        f"bbdash opener listening on http://127.0.0.1:{config.opener_port} "
+        f"canvasdash opener listening on http://127.0.0.1:{config.opener_port} "
         f"(root: {config.output_dir})"
     )
     try:
@@ -210,7 +277,7 @@ def serve(config: Config) -> None:
 def main(argv=None) -> int:
     osutil.enable_utf8_console()
     try:
-        # The companion never contacts Blackboard, so it does not need the API credentials.
+        # The companion never contacts Canvas, so it does not need the API credentials.
         # This lets it run before you've filled in your Application Key/Secret.
         config = load_config(require_credentials=False)
     except Exception as e:  # noqa: BLE001 - surface any config failure plainly

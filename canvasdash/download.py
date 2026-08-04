@@ -1,26 +1,24 @@
 """Download a submitted attempt's files (and text submission) to disk.
 
 Behavior (per the confirmed spec):
-  - Files go to  <output_dir>/<Course>/<Assignment>/<Last_First_username>_<filename>
+  - Files go to  <output_dir>/<Course>/<Assignment>/<Last_First_login>_<filename>
   - Identical file already on disk  -> skipped
   - A changed file (different hash)  -> saved alongside, never overwriting (keeps both)
-  - Text / online-text submissions  -> saved as <Last_First_username>_submission_text.txt
+  - Text / online-text submissions  -> saved as <Last_First_login>_submission_text.txt
+  - URL submissions                 -> saved as <Last_First_login>_submitted_url.txt
 """
 from __future__ import annotations
 
-import hashlib
 import os
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlparse
 
-from .api import APIError, BlackboardClient
+from .api import APIError, CanvasClient
 from .codeproc import ensure_stripped_copy, make_stripped_copy
 from .discover import Course, NameInfo
 from .state import State
-from .submission import parse_submission
-from .util import fs_path, sanitize, sha256_bytes, sha256_file
+from .util import fs_path, html_to_text, sanitize, sha256_bytes, sha256_file
 
 
 @dataclass
@@ -39,7 +37,7 @@ def _versioned(path: Path) -> Path:
 
 
 def process_attempt(
-    client: BlackboardClient,
+    client: CanvasClient,
     course: Course,
     assignment_name: str,
     attempt: dict,
@@ -47,65 +45,43 @@ def process_attempt(
     state: State,
     output_dir: Path,
     strip_docstrings: bool = False,
+    attempt_key: str = "",
 ) -> list[SavedItem]:
-    attempt_id = attempt["id"]
-    att_state = state.attempt(attempt_id)
+    """Save everything one attempt contains.
+
+    ``attempt`` is a Canvas submission (or one entry of its ``submission_history``).
+    ``attempt_key`` is the caller's stable identity for it — Canvas has no attempt id, so the
+    key is built from (course, assignment, user, attempt number) by ``discover.attempt_key``.
+    """
+    att_state = state.attempt(attempt_key)
     file_hashes: dict = att_state["files"]
     saved: list[SavedItem] = []
 
     dest_dir = Path(output_dir) / course.label / sanitize(assignment_name)
     os.makedirs(fs_path(dest_dir), exist_ok=True)
 
-    # Some attempts (Discussion/Reading and other tool-based columns) have no downloadable
-    # files, and Blackboard's own files endpoint returns HTTP 500 for them
-    # ("toolAttemptDetailProvider is null") rather than an empty list. Treat any failure to
-    # list files as "no files": the attempt is still counted as submitted upstream, and any
-    # text submission below is still saved. A genuinely transient error just means this run
-    # downloads no file for the attempt; the next run retries (nothing is marked done).
-    try:
-        files = client.get_all(
-            f"/learn/api/public/v1/courses/{course.id}/gradebook/attempts/{attempt_id}/files"
-        )
-    except APIError:
-        files = []
-
-    for fmeta in files:
+    # Canvas puts every uploaded file here, including ones a student attached inside a rich
+    # text entry — there is no second place to look and no signed-link parsing to do.
+    for fmeta in attempt.get("attachments") or []:
         file_id = str(fmeta.get("id", "")).strip()
-        if not file_id:
-            # No downloadable file id (e.g. a video/media submission). There's nothing to
-            # fetch — trying would build a malformed ".../files//download" URL and 404.
-            # The attempt is still counted as submitted upstream; just skip the file.
+        url = (fmeta.get("url") or "").strip()
+        if not url:
+            # A media/recorded submission has no downloadable file behind it. The attempt is
+            # still counted as submitted upstream; just skip the attachment.
             continue
-        endpoint = (
-            f"/learn/api/public/v1/courses/{course.id}/gradebook/attempts/"
-            f"{attempt_id}/files/{file_id}/download"
-        )
-        # The listing's ``name`` is an internal storage key on Ultra (e.g. "16989750_1"), so it
-        # is only a fallback hint — the real filename comes from the download response.
-        _fetch_file(client, endpoint, dest_dir, name, state_key=file_id,
-                    original_hint=fmeta.get("name"), file_hashes=file_hashes, saved=saved,
-                    strip_docstrings=strip_docstrings)
+        # Canvas's display_name is the student's actual filename, so unlike Blackboard it is
+        # the primary source; the download response is only consulted if it's missing.
+        original = (fmeta.get("display_name") or fmeta.get("filename") or "").strip()
+        _fetch_file(client, url, dest_dir, name,
+                    state_key=file_id or f"url_{sha256_bytes(url.encode('utf-8'))[:16]}",
+                    original_hint=original, file_hashes=file_hashes, saved=saved,
+                    strip_docstrings=strip_docstrings, prefer_hint=bool(original))
 
-    # A student can *attach a file inline* in their submission body (e.g. a ZIP). Ultra returns
-    # those only as ``bbcswebdav`` links in the HTML, never via the files endpoint above — so
-    # parse them out and download each as a real file.
-    raw_text = attempt.get("studentSubmission") or ""
-    attachments, body_text = parse_submission(raw_text)
-    for att in attachments:
-        # Key on the URL's stable path (the signed query string changes every run).
-        state_key = "embed_" + hashlib.sha1(urlparse(att.url).path.encode("utf-8")).hexdigest()[:16]
-        try:
-            _fetch_file(client, att.url, dest_dir, name, state_key=state_key,
-                        original_hint=att.name, file_hashes=file_hashes, saved=saved,
-                        strip_docstrings=strip_docstrings)
-        except APIError:
-            # A single inaccessible attachment shouldn't abort the attempt; nothing is marked
-            # done for it, so the next run retries.
-            continue
-
-    # Typed / online-text submission: save the PLAIN text (tags stripped, attachment links
-    # removed) only when meaningful prose remains — so a submission that is *only* an attached
-    # file no longer leaves a noise ``_submission_text.txt`` full of HTML.
+    # Typed / online-text submission: save the PLAIN text (tags stripped) only when there is
+    # meaningful prose, so a submission that is *only* an attached file no longer leaves a
+    # noise ``_submission_text.txt`` full of HTML.
+    raw_text = attempt.get("body") or ""
+    body_text = html_to_text(raw_text)
     if body_text:
         text_hash = sha256_bytes(raw_text.encode("utf-8"))
         if att_state.get("text_sha") != text_hash:
@@ -117,11 +93,26 @@ def process_attempt(
             att_state["text_sha"] = text_hash
             saved.append(SavedItem(filename=text_path.name, path=str(text_path)))
 
+    # An ``online_url`` submission is just a link (a Colab notebook, a hosted report). There
+    # is no file to fetch, so record the URL itself rather than showing the student as having
+    # turned in nothing.
+    submitted_url = (attempt.get("url") or "").strip()
+    if submitted_url:
+        url_hash = sha256_bytes(submitted_url.encode("utf-8"))
+        if att_state.get("url_sha") != url_hash:
+            url_path = dest_dir / sanitize(f"{name.label}_submitted_url.txt")
+            if os.path.exists(fs_path(url_path)) and att_state.get("url_sha") is not None:
+                url_path = _versioned(url_path)
+            with open(fs_path(url_path), "w", encoding="utf-8") as f:
+                f.write(submitted_url + "\n")
+            att_state["url_sha"] = url_hash
+            saved.append(SavedItem(filename=url_path.name, path=str(url_path)))
+
     return saved
 
 
 def _fetch_file(
-    client: BlackboardClient,
+    client: CanvasClient,
     url: str,
     dest_dir: Path,
     name: NameInfo,
@@ -131,16 +122,24 @@ def _fetch_file(
     file_hashes: dict,
     saved: list,
     strip_docstrings: bool,
+    prefer_hint: bool = True,
 ) -> None:
-    """Download one file (attempt file or embedded attachment) to ``dest_dir`` and record it.
+    """Download one attachment to ``dest_dir`` and record it.
 
-    Downloads first to a temp file, because only the response reveals the ORIGINAL filename;
-    the final on-disk name is ``<Last_First_username>_<original>``. Identical existing file ->
-    skipped (but its ``_nocomments`` copy is ensured); a changed file is kept alongside the old.
+    Downloads first to a temp file, then renames to ``<Last_First_login>_<original>``.
+    An identical existing file is skipped (but its ``_nocomments`` copy is ensured); a
+    changed file is kept alongside the old one rather than overwriting it.
     """
     tmp = dest_dir / (sanitize(f"dl_{state_key}") + ".part")
-    new_hash, real_name = client.download_to(url, tmp)
-    original = real_name or original_hint or f"file_{state_key}"
+    try:
+        new_hash, real_name = client.download_to(url, tmp)
+    except APIError:
+        # One inaccessible attachment shouldn't abort the attempt; nothing is marked done
+        # for it, so the next run retries.
+        _remove(tmp)
+        return
+    original = (original_hint if prefer_hint else None) or real_name or original_hint \
+        or f"file_{state_key}"
     final = dest_dir / sanitize(f"{name.label}_{original}")
 
     # Already have an identical copy at the target name? Skip the download itself, but make sure

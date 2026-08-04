@@ -1,13 +1,13 @@
-# Offline Interactive Dashboard & Downloader for Blackboard
+# Offline Interactive Dashboard & Downloader for Canvas
 
-A local tool **for faculty** that downloads the student submissions from your Blackboard
-courses and builds an interactive HTML dashboard each morning: who submitted, who's late, who's
-missing — with the actual files (code, notebooks, plots) pulled down for offline grading. It uses the official Blackboard REST
-API over OAuth 2.0. No browser automation, no scraping, no vendor cloud, no data leaving your
-machine.
+A local tool **for faculty** that downloads the student submissions from your Canvas courses and
+builds an interactive HTML dashboard each morning: who submitted, who's late, who's missing —
+with the actual files (code, notebooks, plots) pulled down for offline grading. It uses the
+official Canvas LMS REST API with your own access token. No browser automation, no scraping, no
+vendor cloud, no data leaving your machine.
 
-*Not affiliated with, or endorsed by, Anthology or Blackboard. "Blackboard" is a trademark of its
-respective owner; it's used here only to describe what this tool works with.*
+*Not affiliated with, or endorsed by, Instructure. "Canvas" is a trademark of its respective
+owner; it's used here only to describe what this tool works with.*
 
 > **You'll need Python.** This is a Python program, so **Python 3 must be installed** to run it.
 > On **macOS**, Python 3 is already there (it ships with the system / Xcode Command Line Tools) —
@@ -15,22 +15,22 @@ respective owner; it's used here only to describe what this tool works with.*
 > [python.org](https://www.python.org/downloads/).
 >
 > **Operating system: macOS and Windows.** Built and tested on both. Every
-> operating‑system‑specific command lives in a single file — `bbdash/osutil.py` — which now
+> operating‑system‑specific command lives in a single file — `canvasdash/osutil.py` — which now
 > has working macOS and Windows branches (dialog, file‑opening, mail). Scheduling lives outside
 > Python: `launchd` on macOS (`install/launchagents/`), Windows Task Scheduler on Windows
 > (`install/windows/`). Linux is best‑effort (files/URLs via `xdg-open`, a tkinter dialog) but
 > not regularly tested.
 
-## Bring Your Own Key (BYOK)
+## Your own token, no IT ticket
 
-There is no shared account. Each instructor:
+There is no shared account and nothing for an administrator to approve. Each instructor:
 
-1. Registers their own developer application and gets their own Key + Secret — see **`docs/SETUP.md`**.
-2. Gets their own campus IT to approve it on their Blackboard — see **`docs/IT_APPROVAL_EMAIL.md`**.
-3. Runs the tool locally with their own credentials.
+1. Generates their own Canvas **access token** — Account → Settings → "+ New Access Token".
+   Takes about a minute; see **`docs/SETUP.md`**.
+2. Runs the tool locally with that token.
 
-Read **`docs/SETUP.md` first.** Until your campus IT approves your Application ID, the tool cannot
-authenticate (you'll get HTTP 401) — that's expected, not a bug.
+The token carries **exactly your own Canvas permissions** — it can only reach the courses you
+teach, and it can't do anything you couldn't do by hand in Canvas. Read **`docs/SETUP.md` first.**
 
 ---
 
@@ -43,15 +43,13 @@ edit your config, and — most usefully — explain any error you hit (e.g. "wha
 If you point a coding‑capable assistant at the downloaded folder, it will also read `AGENTS.md`,
 which is written for exactly this purpose.
 
-**Two steps only _you_ can do — no AI can do them for you:**
+**One step only _you_ can do — no AI can do it for you:**
 
-1. **Register your developer application** on the Anthology developer portal to get your own
-   Application **Key** and **Secret** (`docs/SETUP.md`).
-2. **Get your campus IT to approve** your Application ID on your institution's Blackboard
-   (`docs/IT_APPROVAL_EMAIL.md` is a ready‑to‑send request).
+**Generate your Canvas access token** in Canvas: Account → Settings → Approved Integrations →
+"+ New Access Token" (`docs/SETUP.md`). Canvas shows it once, so copy it right away.
 
-> **Safety:** never paste your Application **Secret** into a public AI chat — it's a password.
-> Share the *steps* and *error messages*, not the secret itself.
+> **Safety:** never paste your access **token** into a public AI chat — it's a password that
+> grants your full Canvas access. Share the *steps* and *error messages*, not the token itself.
 
 ---
 
@@ -73,7 +71,7 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 
 # Option 2: Anaconda
-# conda create -n bbdash python=3.11 && conda activate bbdash
+# conda create -n canvasdash python=3.11 && conda activate canvasdash
 # pip install -r requirements.txt
 ```
 
@@ -107,20 +105,20 @@ Re-running never overwrites an existing config — it just reopens it for editin
 ### 3. Verify, then run
 
 ```bash
-python3 -m bbdash --check    # macOS/Linux: authenticate + list courses, download nothing
-python3 -m bbdash            # full run: download + build dashboard + open it
+python3 -m canvasdash --check    # macOS/Linux: authenticate + list courses, download nothing
+python3 -m canvasdash            # full run: download + build dashboard + open it
 ```
 ```powershell
-python -m bbdash --check     # Windows (or: .\install\run.ps1 --check)
-python -m bbdash             # Windows (or: .\install\run.ps1)
+python -m canvasdash --check     # Windows (or: .\install\run.ps1 --check)
+python -m canvasdash             # Windows (or: .\install\run.ps1)
 ```
 
 Useful flags:
 
 ```bash
-python3 -m bbdash --dry-run  # analyze + build dashboard, download nothing, save no state
-python3 -m bbdash --no-open  # don't auto-open the dashboard
-python3 -m bbdash --no-prompt# skip the "Run now / Not now" dialog
+python3 -m canvasdash --dry-run  # analyze + build dashboard, download nothing, save no state
+python3 -m canvasdash --no-open  # don't auto-open the dashboard
+python3 -m canvasdash --no-prompt# skip the "Run now / Not now" dialog
 ```
 
 ### 4. (Optional) clickable file links in the dashboard
@@ -135,15 +133,15 @@ you skip it, filenames fall back to plain `file://` links.
 ## Optional: one‑click launch (macOS Dock app)
 
 If you'd rather click an icon than use the terminal, you can wrap the tool in a small macOS app.
-This is a convenience, not a separate product — it just runs the same `python3 -m bbdash`.
+This is a convenience, not a separate product — it just runs the same `python3 -m canvasdash`.
 
 ### Build the app once
 
 Run this **one** command, substituting your Python path and project path:
 
 ```bash
-osacompile -o ~/Applications/"BB Offline Dashboard.app" \
-  -e 'do shell script "cd /path/to/bb-offline-interactive-dashboard && /path/to/python3 -m bbdash --no-prompt"'
+osacompile -o ~/Applications/"Canvas Offline Dashboard.app" \
+  -e 'do shell script "cd /path/to/bb-offline-interactive-dashboard && /path/to/python3 -m canvasdash --no-prompt"'
 ```
 
 - Find your Python path with `which python3` (or your conda env's python).
@@ -161,14 +159,14 @@ osacompile -o ~/Applications/"BB Offline Dashboard.app" \
 
 ### One‑time setup still applies
 
-The app uses the same `~/.bbdash/config.json`. Run `python3 install/setup_config.py` once before the
+The app uses the same `~/.canvasdash/config.json`. Run `python3 install/setup_config.py` once before the
 first launch (step 2 in **Getting started**). After that, the app just works on double‑click.
 
 ### (Optional) run automatically every morning
 
 You can install a per‑user `launchd` agent that runs the tool at login and at a set time each
 morning (it wakes and runs even if the Mac was asleep). See the tool's operator notes / the
-included `install/launchagents/com.fmu.bbdash.plist` (edit the project path, then `launchctl bootstrap`). It runs as
+included `install/launchagents/com.fmu.canvasdash.plist` (edit the project path, then `launchctl bootstrap`). It runs as
 you, with your credentials, read‑only. Remove it anytime with `launchctl bootout`.
 
 ---
@@ -182,8 +180,8 @@ no terminal. From the project root:
 powershell -ExecutionPolicy Bypass -File install\windows\install_shortcut.ps1
 ```
 
-This adds **"BB Offline Dashboard"** to your Start Menu (press Start and type it). Clicking it
-shows the "Download from Blackboard?" dialog, then downloads + builds + opens the dashboard — using the project
+This adds **"Canvas Offline Dashboard"** to your Start Menu (press Start and type it). Clicking it
+shows the "Download from Canvas?" dialog, then downloads + builds + opens the dashboard — using the project
 virtualenv's windowless `pythonw.exe`, so no console window appears. It's branded with the
 project icon. Options: `-NoPrompt` (run immediately, no dialog), `-Name "…"` (custom label),
 `-Remove` (delete it). Per‑user, no admin rights required. One‑time setup (credentials) still
@@ -210,10 +208,10 @@ hand with `install\run.ps1`, are in **`install/windows/README.md`**.
 
 | Symptom | Most likely cause | Fix |
 |---|---|---|
-| **HTTP 401 Unauthorized** (on `--check` or run) | Your campus IT has **not approved your Application ID** yet — *or* you pasted the Application **ID** into the Key field, or mistyped the Secret. | Confirm IT approval (`docs/IT_APPROVAL_EMAIL.md`). Then re‑check that `application_key` is the **Key** (not the ID) and re‑enter the Secret. |
-| **HTTP 403 Forbidden** (on a specific course) | Your account lacks **Instructor** privileges on that course, or the grant isn't entitled to read it. | Confirm you're the instructor of record for that course; ask IT whether the approved entitlements cover reading rosters/attempts. Use `course_filter` to skip courses you don't own. |
-| **"0 courses found"** | The username scoping isn't set, or the account teaches nothing this term. | Set `instructor_username` in your config (re‑run `install/setup_config.py`). Verify you have active courses. |
-| **Port binding error / "address already in use"** | Something else is using the companion's local port (`8765`). | Change `opener_port` in `~/.bbdash/config.json` to a free port (e.g. `8770`), or set it to `0` to disable the companion. |
+| **HTTP 401 Unauthorized** (on `--check` or run) | The access token is mistyped, was truncated on paste, expired, or was deleted in Canvas. | In Canvas, Account → Settings → "+ New Access Token", then re‑run `install/setup_config.py` and paste the new one. |
+| **HTTP 403 Forbidden** (on a specific course) | You aren't an active **Teacher** in that course. | Confirm your enrollment in Canvas. Use `course_filter` or `term_filter` to skip courses you don't teach. (A 403 that says *"Rate Limit Exceeded"* is different — that's Canvas throttling a big run, and the tool retries it automatically.) |
+| **"0 courses found"** | `term_filter` / `course_filter` is excluding everything, or the courses aren't published. | Run `--check`: it prints your courses with their exact term names. Copy one of those strings into `term_filter`, or set both filters to `[]` to watch everything. |
+| **Port binding error / "address already in use"** | Something else is using the companion's local port (`8765`). | Change `opener_port` in `~/.canvasdash/config.json` to a free port (e.g. `8770`), or set it to `0` to disable the companion. |
 | **Gatekeeper: "cannot be opened…unidentified developer"** (Dock app) | The app is unsigned. | **Right‑click → Open → Open** (first launch only). Or have IT allow it — the app is just a launcher for the source you can review. |
 | **`ModuleNotFoundError: requests`** (running from source) | Dependencies not installed, or wrong Python. | `pip install -r requirements.txt` into the same interpreter you run with (mind venv/conda activation). |
 | **Dashboard opens but photos/file links don't work** | The optional companion isn't running, or its port changed. | Install/restart the "opener" companion, or ignore — the dashboard still works with plain links. |
@@ -230,16 +228,16 @@ course discovery).
 | `README.md` | This file — install, run, troubleshoot |
 | `README_TECHNICAL.md` | Deeper operator/developer notes (companion, scheduling, internals) |
 | `AGENTS.md` | Orientation for an AI assistant helping you set up (auto-read by coding assistants) |
-| `docs/` | `SETUP.md`, `IT_APPROVAL_EMAIL.md`, `ARCHITECTURE.md`, `CONFIGURATION.md`, `DESIGN_NOTES.md` |
+| `docs/` | `SETUP.md`, `ARCHITECTURE.md`, `CONFIGURATION.md`, `DESIGN_NOTES.md`, `GRADEBOOK.md` |
 | `install/` | `setup_config.py` (guided credential setup), the run scripts, the macOS launch agents (`launchagents/`), and the Windows Task Scheduler setup (`windows/`) |
 | `demo/` | A self‑contained, fake‑data demo you can run to show colleagues |
-| `bbdash/` | The program's source code — **you don't need to open this** |
-| `config.example.json` | Template for your `~/.bbdash/config.json` |
+| `canvasdash/` | The program's source code — **you don't need to open this** |
+| `config.example.json` | Template for your `~/.canvasdash/config.json` |
 
 ## Data & privacy (please read)
 
 Downloaded submissions and generated dashboards are **FERPA‑protected student records**. They live
-only on your machine (`~/BB Offline Dashboard/` and `~/.bbdash/`). Keep dashboard files to yourself,
+only on your machine (`~/Canvas Offline Dashboard/` and `~/.canvasdash/`). Keep dashboard files to yourself,
 don't sync them to shared/cloud folders, and delete them when you no longer need them. Student
 photos can be turned off with `"student_photos": false`. See `docs/ARCHITECTURE.md §4` for the full
 data lifecycle and how to purge everything.
@@ -252,8 +250,9 @@ The following are **ideas for future versions, not part of this release**:
 - **A pre‑built, code‑signed download** (macOS `.app` / Windows `.exe`) so faculty could install
   without a terminal at all. The tradeoff is the cost of code signing and the Gatekeeper /
   Windows‑SmartScreen friction of distributing an unsigned or newly‑signed binary.
-- **A "log in with your Blackboard account" (three‑legged OAuth) option**, as an alternative to
-  each instructor registering their own developer key.
+- **Support for admin‑issued Developer Keys** (Canvas's authorization‑code OAuth flow, with
+  refresh tokens), for institutions that disable self‑service access tokens. The seam for this
+  is already isolated in `canvasdash/auth.py`.
 
 Design notes and rationale for these live in `docs/DESIGN_NOTES.md`.
 

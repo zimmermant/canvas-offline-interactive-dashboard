@@ -1,13 +1,13 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Register Windows Task Scheduler jobs for the BB Offline Dashboard morning run and the
+    Register Windows Task Scheduler jobs for the Canvas Offline Dashboard morning run and the
     "open file" companion. This is the Windows equivalent of the macOS launchd agents
     in install/launchagents/.
 
 .DESCRIPTION
-    Creates two per-user tasks under the \BBReport\ folder in Task Scheduler. Both run as
-    the CURRENT user in the INTERACTIVE session, so the "Download from Blackboard?" dialog and the
+    Creates two per-user tasks under the \CanvasDash\ folder in Task Scheduler. Both run as
+    the CURRENT user in the INTERACTIVE session, so the "Download from Canvas?" dialog and the
     browser can actually appear on your desktop (a background/session-0 task cannot show UI):
 
       * MorningReport - runs at logon AND daily at -Time. If the PC was off or asleep at the
@@ -19,13 +19,13 @@
                         falls back to plain file:// links, or set "opener_port": 0 in config).
 
     No administrator rights are required: these are per-user tasks that run only as you.
-    Task output is logged to %USERPROFILE%\.bbdash\task_dashboard.log and task_opener.log.
+    Task output is logged to %USERPROFILE%\.canvasdash\task_dashboard.log and task_opener.log.
 
 .PARAMETER Time
     Daily run time for the morning dashboard as 24-hour "HH:mm". Default "06:00".
 
 .PARAMETER NoPrompt
-    Run the dashboard fully unattended (skip the "Download from Blackboard?" dialog). Without this, the
+    Run the dashboard fully unattended (skip the "Download from Canvas?" dialog). Without this, the
     dialog appears and auto-runs after 5 minutes if you don't answer.
 
 .PARAMETER SkipOpener
@@ -53,8 +53,8 @@ $ErrorActionPreference = 'Stop'
 $ProjectDir = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $RunReport  = Join-Path $ProjectDir 'install\run.ps1'
 $RunOpener  = Join-Path $ProjectDir 'install\run_opener.ps1'
-$LogDir     = Join-Path $env:USERPROFILE '.bbdash'
-$TaskFolder = '\BBReport\'
+$LogDir     = Join-Path $env:USERPROFILE '.canvasdash'
+$TaskFolder = '\CanvasDash\'
 
 if (-not (Test-Path $RunReport)) { throw "Cannot find $RunReport" }
 if ((-not $SkipOpener) -and (-not (Test-Path $RunOpener))) { throw "Cannot find $RunOpener" }
@@ -78,14 +78,14 @@ function Register-BBTask {
     Write-Host "  Registered $TaskFolder$Name"
 }
 
-Write-Host "Installing BBReport scheduled tasks (user: $user, project: $ProjectDir)"
+Write-Host "Installing CanvasDash scheduled tasks (user: $user, project: $ProjectDir)"
 
 # --- Morning report task ---------------------------------------------------------------
-# Pass --no-prompt (the bbdash CLI flag) through run.ps1 to python when -NoPrompt is set.
+# Pass --no-prompt (the canvasdash CLI flag) through run.ps1 to python when -NoPrompt is set.
 $reportPass = if ($NoPrompt) { ' --no-prompt' } else { '' }
 $dashboardLog  = Join-Path $LogDir 'task_dashboard.log'
-# Set BBREPORT_LOG so run.ps1 logs to a file Task Scheduler doesn't capture on its own.
-$reportInner = "`$env:BBREPORT_LOG='$dashboardLog'; & '$RunReport'$reportPass"
+# Set CANVASDASH_LOG so run.ps1 logs to a file Task Scheduler doesn't capture on its own.
+$reportInner = "`$env:CANVASDASH_LOG='$dashboardLog'; & '$RunReport'$reportPass"
 $reportAction = New-ScheduledTaskAction -Execute 'powershell.exe' `
     -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"$reportInner`""
 
@@ -103,12 +103,12 @@ $reportSettings = New-ScheduledTaskSettingsSet `
 
 Register-BBTask -Name 'MorningReport' -Action $reportAction -Trigger $reportTrigger `
     -Settings $reportSettings `
-    -Description 'Blackboard morning submission report: download submissions, build the HTML report, and open it.'
+    -Description 'Canvas morning submission report: download submissions, build the HTML report, and open it.'
 
 # --- Opener companion task -------------------------------------------------------------
 if (-not $SkipOpener) {
     $openerLog = Join-Path $LogDir 'task_opener.log'
-    $openerInner = "`$env:BBREPORT_LOG='$openerLog'; & '$RunOpener'"
+    $openerInner = "`$env:CANVASDASH_LOG='$openerLog'; & '$RunOpener'"
     $openerAction = New-ScheduledTaskAction -Execute 'powershell.exe' `
         -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command `"$openerInner`""
     $openerTrigger = New-ScheduledTaskTrigger -AtLogOn -User $user
@@ -122,11 +122,11 @@ if (-not $SkipOpener) {
         -MultipleInstances IgnoreNew
     Register-BBTask -Name 'Opener' -Action $openerAction -Trigger $openerTrigger `
         -Settings $openerSettings `
-        -Description 'Blackboard report "open file" companion: a localhost 127.0.0.1 server that opens report file links in their app.'
+        -Description 'Canvas report "open file" companion: a localhost 127.0.0.1 server that opens report file links in their app.'
 }
 
 Write-Host ""
-Write-Host "Done. Review or edit these in Task Scheduler under Task Scheduler Library \ BBReport."
+Write-Host "Done. Review or edit these in Task Scheduler under Task Scheduler Library \ CanvasDash."
 Write-Host "Test the report now without waiting for the schedule:"
 Write-Host "    Start-ScheduledTask -TaskPath '$TaskFolder' -TaskName 'MorningReport'"
 if (-not $SkipOpener) {

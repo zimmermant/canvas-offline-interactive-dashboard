@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Remove the BBReport Windows Task Scheduler jobs created by install_tasks.ps1.
+    Remove the CanvasDash Windows Task Scheduler jobs created by install_tasks.ps1.
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File install\windows\uninstall_tasks.ps1
 #>
@@ -9,7 +9,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-$TaskFolder = '\BBReport\'
+$TaskFolder = '\CanvasDash\'
 
 foreach ($name in 'MorningReport', 'Opener') {
     $existing = Get-ScheduledTask -TaskPath $TaskFolder -TaskName $name -ErrorAction SilentlyContinue
@@ -25,11 +25,11 @@ foreach ($name in 'MorningReport', 'Opener') {
     }
 }
 
-# Remove the now-empty \BBReport\ folder from the Task Scheduler library (best effort).
+# Remove the now-empty \CanvasDash\ folder from the Task Scheduler library (best effort).
 try {
     $svc = New-Object -ComObject 'Schedule.Service'
     $svc.Connect()
-    $svc.GetFolder('\').DeleteFolder('BBReport', 0)
+    $svc.GetFolder('\').DeleteFolder('CanvasDash', 0)
     Write-Host "Removed task folder $TaskFolder"
 } catch {
     # Folder missing or not empty -> nothing to do.

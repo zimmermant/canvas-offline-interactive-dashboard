@@ -2,8 +2,8 @@
 on-time (green ✓) / late (orange L) flag matching the status grid."""
 import unittest
 
-from bbdash.dashboard import _file_link, _file_flag
-from bbdash.main import _strip_prefix
+from canvasdash.dashboard import _file_link, _file_flag
+from canvasdash.main import _strip_prefix
 
 
 class StripPrefixTest(unittest.TestCase):

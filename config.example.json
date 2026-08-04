@@ -1,10 +1,10 @@
 {
-  "domain": "blackboard.fmarion.edu",
-  "application_key": "PASTE-YOUR-APPLICATION-KEY-HERE",
-  "application_secret": "PASTE-YOUR-APPLICATION-SECRET-HERE",
-  "instructor_username": "your-blackboard-username",
-  "output_dir": "~/BB Offline Dashboard",
-  "data_dir": "~/.bbdash",
+  "domain": "canvas.fmarion.edu",
+  // Generate this yourself: Canvas > Account > Settings > "+ New Access Token".
+  // It is a password — never share it, email it, or commit it.
+  "access_token": "PASTE-YOUR-CANVAS-ACCESS-TOKEN-HERE",
+  "output_dir": "~/Canvas Offline Dashboard",
+  "data_dir": "~/.canvasdash",
   "term_filter": ["Fall 2026"],
   "course_filter": [],
   "dashboard_browser": "Safari",
@@ -17,10 +17,15 @@
   "code_extensions": [".py", ".pyw", ".ipynb"],
   "strip_docstrings": true,
   "launch_prompt": true,
-  "gradebook_url_template": "{base}/ultra/courses/{course_id}/grades?gradebookView=list",
-  "content_url_template": "{base}/ultra/courses/{course_id}/outline",
+  "gradebook_url_template": "{base}/courses/{course_id}/gradebook",
+  "content_url_template": "{base}/courses/{course_id}/modules",
+  "speedgrader_url_template": "{base}/courses/{course_id}/gradebook/speed_grader?assignment_id={assignment_id}",
   "dialog_icon": "",
   "student_photos": true,
+  // Let `--post-grades` write scores from your local gradebook back into Canvas. With this
+  // false (the default) the tool only ever issues read-only GETs. Even when true, the
+  // dashboard itself never writes — posting stays a separate, confirmed command.
+  "allow_grade_posting": false,
   // Local port for the "open file" companion that opens dashboard file links in their native
   // app (VS Code, Preview, ...). Set to 0 to disable and fall back to plain file:// links.
   "opener_port": 8765

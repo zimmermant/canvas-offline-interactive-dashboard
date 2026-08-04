@@ -5,7 +5,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from bbdash.dashboard import render, DashboardData, RosterTable
+from canvasdash.dashboard import render, DashboardData, RosterTable
 
 
 class RosterTableTest(unittest.TestCase):

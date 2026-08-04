@@ -18,16 +18,16 @@ if (Test-Path $venvPy) {
     $py = $cmd.Source
 }
 
-# When launched by the scheduled task, BBREPORT_LOG names a stdout log file; stderr goes to a
+# When launched by the scheduled task, CANVASDASH_LOG names a stdout log file; stderr goes to a
 # sibling ".err" file (see run.ps1 for why Start-Process is used).
-if ($env:BBREPORT_LOG) {
-    $outLog = $env:BBREPORT_LOG
+if ($env:CANVASDASH_LOG) {
+    $outLog = $env:CANVASDASH_LOG
     $errLog = Join-Path (Split-Path $outLog -Parent) `
         ("{0}.err{1}" -f [IO.Path]::GetFileNameWithoutExtension($outLog), [IO.Path]::GetExtension($outLog))
-    $p = Start-Process -FilePath $py -ArgumentList (@('-m', 'bbdash.opener') + $args) `
+    $p = Start-Process -FilePath $py -ArgumentList (@('-m', 'canvasdash.opener') + $args) `
         -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
     exit $p.ExitCode
 } else {
-    & $py -m bbdash.opener @args
+    & $py -m canvasdash.opener @args
     exit $LASTEXITCODE
 }
