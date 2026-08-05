@@ -95,11 +95,28 @@ dependency is `requests`. On Windows, Python is a separate install from
 > **Apple Silicon note:** build the venv from a *native arm64* Python (e.g. `/usr/bin/python3`)
 > so it doesn't run under Rosetta. See `README_TECHNICAL.md` if macOS warns about Intel apps.
 
+**Every `python3`/`python` command below the rest of this guide runs against that virtual
+environment**, not your system Python — the system one doesn't have `requests` installed and
+will fail with `ModuleNotFoundError: No module named 'requests'`. Either **activate the venv
+once per terminal session**:
+
+```bash
+source .venv/bin/activate                 # macOS/Linux — then `python3` below means the venv
+```
+```powershell
+.\.venv\Scripts\Activate.ps1              # Windows — then `python` below means the venv
+```
+
+**or** skip activation and call the venv's interpreter directly by its full path every time
+(`.venv/bin/python …` on macOS/Linux, `.venv\Scripts\python.exe …` on Windows) — that's what the
+commands in this README fall back to whenever they're run non‑interactively (e.g. `install.ps1`).
+
 **Want to see it work before setting anything up?** Run the demo — fake students, fake courses,
 no credentials, never contacts Canvas:
 
 ```bash
-python3 demo/demo_run.py
+python3 demo/demo_run.py          # venv activated
+.venv/bin/python demo/demo_run.py # venv not activated
 ```
 
 ### 2. Generate your Canvas access token
