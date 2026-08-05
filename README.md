@@ -143,6 +143,24 @@ This **creates `~/.canvasdash/config.json` and opens it in your editor** so you 
 your `access_token` and save (the `domain` is pre‑filled — edit it if your institution differs).
 Add `--interactive` to type the values at a prompt instead, with the token masked.
 
+**Finding your `domain`:** log into Canvas — the Canvas dashboard or any one of your courses both
+work — and look at your browser's address bar. Take the `https://` and everything up to (but not
+including) the next `/`, e.g. `https://canvas.yourschool.edu/courses/12345` → `domain` is
+`canvas.yourschool.edu`.
+
+**Set `term_filter` to `[]` (empty) for now.** The template pre‑fills it with a placeholder
+semester name (`"Fall 2026"`) that almost certainly won't match yours — left as-is, it silently
+filters out every course you teach. Canvas doesn't standardize how semesters are named, so run
+with it blank first; step 4 below shows you the exact term‑name strings your institution uses,
+and you fill one in then.
+
+**`course_filter` (optional) — for watching specific courses instead of a whole term.** Leave it
+`[]` and run `--check` (step 4); it prints one line per course like `PHYS-220-01: Physics I
+[term: Fall 2026]`. Put the part before the colon into `course_filter`, e.g.
+`"course_filter": ["PHYS-220-01", "PHYS-401-01"]` — or the numeric Canvas id shown instead, for a
+course with no code. If you set both `term_filter` and `course_filter`, a course must match
+*both* to be watched; most people only need `term_filter`.
+
 The file is written `chmod 600` (readable only by you). Re‑running never overwrites an existing
 config — it just reopens it for editing. See `docs/CONFIGURATION.md` for every available field.
 
