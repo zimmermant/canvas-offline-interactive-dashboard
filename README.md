@@ -59,12 +59,16 @@ You run the tool from its Python source — that's the whole program. (On macOS 
 optionally wrap it in a one‑click Dock app, described further down; that app is just a launcher
 for this same code.)
 
+Four steps, about ten minutes: **get the code → generate your token → set up your config →
+run it.** Steps 5 and 6 are optional extras you can add later.
+
 ### 1. Get the code and install dependencies
 
 **macOS / Linux:**
 
 ```bash
-cd /path/to/bb-offline-interactive-dashboard
+git clone https://github.com/zimmermant/canvas-offline-interactive-dashboard.git
+cd canvas-offline-interactive-dashboard
 
 # Option 1: a virtual environment (recommended)
 python3 -m venv .venv
@@ -78,20 +82,38 @@ python3 -m venv .venv
 **Windows (PowerShell):**
 
 ```powershell
-cd C:\path\to\bb-offline-interactive-dashboard
+git clone https://github.com/zimmermant/canvas-offline-interactive-dashboard.git
+cd canvas-offline-interactive-dashboard
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-(The only dependency is `requests`. On Windows, Python is a separate install from
+(No `git`? Use the green **Code → Download ZIP** button on GitHub and unzip it instead. The only
+dependency is `requests`. On Windows, Python is a separate install from
 [python.org](https://www.python.org/downloads/).)
 
-### 2. Enter your credentials (one time)
+> **Apple Silicon note:** build the venv from a *native arm64* Python (e.g. `/usr/bin/python3`)
+> so it doesn't run under Rosetta. See `README_TECHNICAL.md` if macOS warns about Intel apps.
 
-By default this **creates your config file and opens it in your editor** so you can paste your
-values in (Application Key, Secret, username; the Base URL is pre-filled) and save. Add
-`--interactive` instead to type each value at a prompt (with a masked Secret). See
-`docs/CONFIGURATION.md` for all fields.
+**Want to see it work before setting anything up?** Run the demo — fake students, fake courses,
+no credentials, never contacts Canvas:
+
+```bash
+python3 demo/demo_run.py
+```
+
+### 2. Generate your Canvas access token
+
+In Canvas: **Account → Settings → Approved Integrations → "+ New Access Token"**.
+
+- **Purpose:** anything you like, e.g. `Offline submission dashboard`.
+- **Expires:** leave blank for a token that doesn't expire. If your institution requires a date,
+  pick one past the end of term — the tool starts failing with HTTP 401 the moment it lapses.
+
+**Copy the token immediately.** Canvas shows it exactly once. If you lose it, delete that token
+and generate a new one. Full walkthrough, including how to find your Base URL: **`docs/SETUP.md`**.
+
+### 3. Enter your credentials (one time)
 
 ```bash
 python3 install/setup_config.py                 # macOS/Linux (add --interactive to type instead)
@@ -100,12 +122,17 @@ python3 install/setup_config.py                 # macOS/Linux (add --interactive
 python install\setup_config.py                  # Windows (add --interactive to type instead)
 ```
 
-Re-running never overwrites an existing config — it just reopens it for editing.
+This **creates `~/.canvasdash/config.json` and opens it in your editor** so you can paste in
+your `access_token` and save (the `domain` is pre‑filled — edit it if your institution differs).
+Add `--interactive` to type the values at a prompt instead, with the token masked.
 
-### 3. Verify, then run
+The file is written `chmod 600` (readable only by you). Re‑running never overwrites an existing
+config — it just reopens it for editing. See `docs/CONFIGURATION.md` for every available field.
+
+### 4. Verify, then run
 
 ```bash
-python3 -m canvasdash --check    # macOS/Linux: authenticate + list courses, download nothing
+python3 -m canvasdash --check    # macOS/Linux: authenticate + list your courses, download nothing
 python3 -m canvasdash            # full run: download + build dashboard + open it
 ```
 ```powershell
@@ -113,20 +140,55 @@ python -m canvasdash --check     # Windows (or: .\install\run.ps1 --check)
 python -m canvasdash             # Windows (or: .\install\run.ps1)
 ```
 
+`--check` prints **whose** token is configured and lists the courses you teach with their exact
+term names — copy one of those strings into `term_filter` in your config to watch just that
+semester. It downloads nothing, so it's safe to run as often as you like.
+
+Submissions land in `~/Canvas Offline Dashboard/<Course>/<Assignment>/`, and the dashboard opens
+from `~/Canvas Offline Dashboard/Dashboard/`.
+
 Useful flags:
 
 ```bash
-python3 -m canvasdash --dry-run  # analyze + build dashboard, download nothing, save no state
-python3 -m canvasdash --no-open  # don't auto-open the dashboard
-python3 -m canvasdash --no-prompt# skip the "Run now / Not now" dialog
+python3 -m canvasdash --dry-run   # analyze + build dashboard, download nothing, save no state
+python3 -m canvasdash --no-open   # don't auto-open the dashboard
+python3 -m canvasdash --no-prompt # skip the "Run now / Not now" dialog
+python3 -m canvasdash --gradebook # shortcuts page: Grades + Modules buttons for each course
 ```
 
-### 4. (Optional) clickable file links in the dashboard
+### 5. (Optional) clickable file links in the dashboard
 
-The dashboard's filenames can open in their native app (e.g. VS Code, Preview) via a tiny
-localhost‑only helper. To enable it, install the "opener" companion as described in the tool's
-operator notes. It binds to `127.0.0.1` only and is token‑protected (see `docs/ARCHITECTURE.md`). If
-you skip it, filenames fall back to plain `file://` links.
+The dashboard's filenames can open straight in their native app (VS Code, Preview, …) instead of
+as plain `file://` links, via a tiny localhost‑only helper. Start it in a spare terminal:
+
+```bash
+./install/run_opener.sh          # macOS/Linux
+```
+```powershell
+.\install\run_opener.ps1         # Windows
+```
+
+Leave it running while you use the dashboard. To have it start automatically at login, install
+the launchd agent (macOS) or Task Scheduler task (Windows) described further down.
+
+It binds to `127.0.0.1` only, is token‑protected, and can open files only under your download
+folder (see `docs/ARCHITECTURE.md`). Skip it entirely by setting `"opener_port": 0` in your
+config; the dashboard still works, with plain `file://` links.
+
+### 6. (Optional) grade while you review
+
+Each per‑assignment page has a **Score** box beside every student's files. Scores save locally to
+`~/.canvasdash/grades.json` and reappear in every later dashboard. Get them into Canvas either
+with the **Download CSV** button (upload at Canvas → Grades → Import) or, if you opt in with
+`"allow_grade_posting": true`, by pushing them directly:
+
+```bash
+python3 -m canvasdash --post-grades --dry-run   # show exactly what would change, write nothing
+python3 -m canvasdash --post-grades             # ...then do it, after a typed confirmation
+```
+
+Posting is **off by default** — with `allow_grade_posting` unset the tool only ever reads from
+Canvas. Details and safeguards: **`docs/GRADEBOOK.md`**.
 
 ---
 
@@ -141,7 +203,7 @@ Run this **one** command, substituting your Python path and project path:
 
 ```bash
 osacompile -o ~/Applications/"Canvas Offline Dashboard.app" \
-  -e 'do shell script "cd /path/to/bb-offline-interactive-dashboard && /path/to/python3 -m canvasdash --no-prompt"'
+  -e 'do shell script "cd /path/to/canvas-offline-interactive-dashboard && /path/to/python3 -m canvasdash --no-prompt"'
 ```
 
 - Find your Python path with `which python3` (or your conda env's python).
@@ -160,7 +222,7 @@ osacompile -o ~/Applications/"Canvas Offline Dashboard.app" \
 ### One‑time setup still applies
 
 The app uses the same `~/.canvasdash/config.json`. Run `python3 install/setup_config.py` once before the
-first launch (step 2 in **Getting started**). After that, the app just works on double‑click.
+first launch (step 3 in **Getting started**). After that, the app just works on double‑click.
 
 ### (Optional) run automatically every morning
 
